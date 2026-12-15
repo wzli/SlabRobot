@@ -7,6 +7,13 @@ Transforming 4-wheel / 2-wheel self-balancing robot with modern MuJoCo simulatio
 
 [OnShape CAD Document](https://cad.onshape.com/documents/01b7bf47ac0296002ad3efc0/w/656ec7f127d0c64f6943908d/e/5454fd1cd4994d1435836e10)
 
+## Documentation
+
+Detailed technical guides for analyzing, modifying, and deploying the system:
+- **[Architecture & Simulation Reference](docs/ARCHITECTURE.md)** — end-to-end 100 Hz dataflow, file map, REP-103 coordinate & sign conventions, `URDF_SPEC` vs. `REAL_HW_SPEC`, MuJoCo self-collision bitmasks, ODrive back-EMF model, and ToF sensing.
+- **[Control, Kinematics & Motion Primitives](docs/CONTROL_AND_KINEMATICS.md)** — planar kinematics equations, static-CoM bisection solver, $C^2$ trajectories (counterweight unfold, fold, stand-up, continuous somersaults, obstacle hurdle, step climb), 11-goal planner FSM, Whole-Body CoM/LQR equations, and exact $\mathbb{Z}_2$ inverted symmetry.
+- **[RL Training, Online Adaptation & ESP32 Deployment](docs/RL_ADAPTATION_AND_ESP32.md)** — observation/history/action layout, RMA/DreamWaQ network & Asymmetric PPO curriculum, dual-timescale online self-tuning (`SlabOnlineTrim`), ESP32 `main.c` integration, pre-power-on sign checks, and hardware tuning cookbook.
+
 ## Architecture
 
 ### 1. Modeling & Simulation (`slab_sim/`)
