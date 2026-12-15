@@ -64,6 +64,8 @@ typedef struct {
     float balance_mode;  // 0.0 = 4-wheel grounded, 1.0 = 2-wheel dynamic balance
     int8_t pivot_hint;   // 0 = auto, +1 = front axle, -1 = back axle
     bool z2_sym;         // true when starting upside-down (exact 180-deg Z2 policy symmetry)
+    float cmd_qdf;       // desired front leg velocity feedforward (rad/s)
+    float cmd_qdb;       // desired back leg velocity feedforward (rad/s)
 } SlabAiCommand;
 
 typedef struct {
@@ -124,6 +126,7 @@ typedef struct {
     float step_height;
     float balance_pitch_offset;
     float balance_arm_offset;
+    float pos_odom;           // wheel-encoder anchor displacement for in-place 4<->2 transitions (m)
     char phase_label[32];
 } SlabAiPlanner;
 

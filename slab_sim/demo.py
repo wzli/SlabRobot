@@ -121,7 +121,7 @@ def run_unified_c99_demo(
     c_ctrl.trim.enable_online_adapt = False
 
     terrain = TerrainConfig("demo_course", step_height=step_height, obstacle_width=obstacle_width,
-                            demo_obstacle_x=15.0, demo_step_x=21.2)
+                            demo_obstacle_x=11.5, demo_step_x=17.5)
     m, d = load_model(URDF_SPEC, terrain, use_torque_actuators=True)
     h = SimHandles.from_model(m)
     obs_gid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "demo_obstacle")

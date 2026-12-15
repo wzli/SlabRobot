@@ -196,7 +196,7 @@ def test_c99_planner_sequencing_tof_and_blind_stall():
     assert out.pivot_hint == -1 and out.phase_label == "balance_back" and not out.z2_sym
     planner.reset(SlabMode.QUAD_INVERTED)
     planner.set_goal(PlannerGoal.BALANCE_FRONT)
-    for _ in range(230):
+    for _ in range(270):
         out = planner.step(np.array([0.0, 0.0, 1.0, 0.0]), planner.cur_qf, planner.cur_qb, 0.0)
     assert out.maneuver_done and out.pivot_hint == -1 and out.z2_sym
 
@@ -313,11 +313,39 @@ def test_c99_slow_unfold_continuous_somersaults_and_low_impact_vault():
     done, sc, _, pkf, max_tw, end_x, _ = _run_c99_scenario(SlabMode.COMPACT, PlannerGoal.QUAD_TALL, TerrainConfig("flat"), 420)
     assert done and sc == 0 and abs(end_x) < 0.80 and max_tw < 14.0 and pkf < 360.0
 
-    # 2. Continuous 4x180 = 720-deg somersaults: zero impacts, low wheel torque, full 720-deg rotation
-    done, sc, nw, pkf, max_tw, _, dp = _run_c99_scenario(SlabMode.QUAD_TALL, PlannerGoal.SOMERSAULT_CONT, TerrainConfig("flat"), 1700)
+    # 2. Continuous 4x180 = 720-deg somersaults: zero impacts, zero mid-flip stops, low wheel torque
+    done, sc, nw, pkf, max_tw, _, dp = _run_c99_scenario(SlabMode.QUAD_TALL, PlannerGoal.SOMERSAULT_CONT, TerrainConfig("flat"), 1900)
     assert done and sc == 0 and nw == 0 and abs(dp - 720.0) < 15.0 and max_tw < 15.5 and pkf < 400.0
 
     # 3. Graceful wide-reach obstacle vault + 2-wheel hurdle clears 18cm barrier without ramming
     obs_t = TerrainConfig("obstacle", start_x=2.30, step_height=0.18, obstacle_width=0.15)
     done, sc, nw, pkf, max_tw, end_x, _ = _run_c99_scenario(SlabMode.QUAD_TALL, PlannerGoal.VAULT_OBSTACLE, obs_t, 1050, vx=0.65, blind=True)
     assert done and sc == 0 and nw == 0 and end_x > 2.80 and pkf < 350.0 and max_tw < 14.5
+
+    # 4. In-place 4->2 stand-up stays within tight room footprint (<0.6 m) with low wheel torque
+    done, sc, nw, pkf, max_tw, end_x, _ = _run_c99_scenario(SlabMode.QUAD_TALL, PlannerGoal.BALANCE_FRONT, TerrainConfig("flat"), 320)
+    assert done and sc == 0 and nw == 0 and abs(end_x) < 0.60 and max_tw < 12.0 and pkf < 250.0
+
+    # 5. Rock-solid QUAD_LOW drive: zero vertical wiggle / leg torque saturation
+    m, d = load_model(URDF_SPEC, TerrainConfig("flat"), use_torque_actuators=True)
+    h = SimHandles.from_model(m)
+    p0 = preset_pose(SlabMode.QUAD_LOW, URDF_SPEC)
+    kin = planar_kinematics(p0.pitch, p0.q_f, p0.q_b, URDF_SPEC)
+    d.qpos[0:3] = [0.0, 0.0, URDF_SPEC.wheel_radius - min(kin["front_axle"][1], kin["back_axle"][1]) + 0.002]
+    d.qpos[3:7] = [1.0, 0.0, 0.0, 0.0]
+    d.qpos[h.j_fl], d.qpos[h.j_bl] = p0.q_f, p0.q_b
+    mujoco.mj_forward(m, d)
+    cc, cp, cs, co = CSlabAiController(), CSlabAiPlanner(), CSlabAiSensors(), CSlabAiOutput()
+    lib.slab_ai_init(ctypes.byref(cc)); cc.trim.enable_online_adapt = False
+    lib.slab_planner_reset(ctypes.byref(cp), ctypes.byref(cc), int(SlabMode.QUAD_LOW))
+    zs, max_lt = [], 0.0
+    for step in range(200):
+        fill_c_sensors(cs, d, h)
+        lib.slab_ctrl_tick(ctypes.byref(cc), ctypes.byref(cp), ctypes.byref(cs), 0.55, 0.0, -1.0, ctypes.byref(co))
+        ctrl = [float(co.leg_torque[0]), float(co.leg_torque[1]), *(float(w) for w in co.wheel_torque)]
+        for _ in range(2):
+            d.ctrl[:] = ctrl; mujoco.mj_step(m, d)
+        if step >= 60:
+            zs.append(float(d.xpos[h.body_id, 2]))
+            max_lt = max(max_lt, abs(ctrl[0]), abs(ctrl[1]))
+    assert (max(zs) - min(zs)) < 0.005 and max_lt < 30.0

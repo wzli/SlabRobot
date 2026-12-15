@@ -21,6 +21,7 @@ class CSlabAiCommand(ctypes.Structure):
         ("cmd_pitch", ctypes.c_float), ("cmd_pitch_dot", ctypes.c_float),
         ("cmd_qf", ctypes.c_float), ("cmd_qb", ctypes.c_float),
         ("balance_mode", ctypes.c_float), ("pivot_hint", ctypes.c_int8), ("z2_sym", ctypes.c_bool),
+        ("cmd_qdf", ctypes.c_float), ("cmd_qdb", ctypes.c_float),
     ]
 
 
@@ -77,6 +78,7 @@ class CSlabAiPlanner(ctypes.Structure):
         ("flips_remaining", ctypes.c_int32), ("flip_dir", ctypes.c_int32), ("stall_ticks", ctypes.c_int32),
         ("step_height", ctypes.c_float),
         ("balance_pitch_offset", ctypes.c_float), ("balance_arm_offset", ctypes.c_float),
+        ("pos_odom", ctypes.c_float),
         ("phase_label", ctypes.c_char * 32),
     ]
 

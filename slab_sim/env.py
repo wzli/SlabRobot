@@ -298,7 +298,7 @@ class SlabEnv(gym.Env):
             self._somersault_stage = 1
             self._task_schedule = [
                 (0, ReferencePose(0.0, -math.pi / 2, math.pi / 2, 0.55, 0.0)),
-                (80, ReferencePose(0.0, -0.22, 0.22, 0.50, 0.45)),
+                (80, ReferencePose(0.0, -0.30, 0.30, 0.50, 0.45)),
                 (210, ReferencePose(0.0, -math.pi / 2, math.pi / 2, 0.0, 0.0)),
             ]
         elif self.current_task == "balance":

@@ -147,7 +147,7 @@ def preset_pose(mode: SlabMode, spec: RobotSpec = URDF_SPEC) -> ReferencePose:
         # True CAD symmetric fold: front leg flush below body, back leg flush above body
         return ReferencePose(0.0, spec.min_leg_pos, spec.min_leg_pos)
     if mode == SlabMode.QUAD_LOW:
-        return ReferencePose(0.0, -0.22, 0.22)
+        return ReferencePose(0.0, -0.30, 0.30)
     if mode == SlabMode.QUAD_INVERTED:
         return ReferencePose(math.pi, math.pi / 2, -math.pi / 2)
     if mode == SlabMode.BALANCE_FRONT:

@@ -63,25 +63,26 @@ Run in reverse (`u: 1 -> 0`, `dur = 420` ticks):
 2. Sweep `back_leg` over the top (`+pi/2 -> -pi`) while `front_leg` continuously tracks `eq_support_leg(1.18, q_trail)` (zero self-collision).
 3. Fold `front_leg` underneath (`q_eq -> -pi`) while pitching smoothly back to `0` and tapering `bal -> 0`.
 
-### 3.3 4↔2 Stand-Up & Lay-Down (`ref_standup`, `2.2 s`)
-- `u: 0 -> 1` for stand-up (`dur = 220`); `u: 1 -> 0` for lay-down (`dur = 220 + 35` settle ticks, with `bal = max(r.bal, 0.7)` while `u > 0.08` so the robot stays actively balanced until touchdown).
-- Ramps body pitch $0 \to \pm 1.30\text{ rad}$ ($\pm 74.5^\circ$).
-- **Delayed trailing-leg tuck**: `q_trail` stays at $\pm\pi/2$ until `u > 0.16`, then tucks smoothly to $\pm 1.98\text{ rad}$ (safely inside $\pm 2.356\text{ rad}$ and guaranteed collision-free with the support leg).
-- `q_sup` blends over `u: 0 -> 0.24` from $\mp\pi/2$ into exact `eq_support_leg(p_can, q_trail)`.
+### 3.3 In-Place 4↔2 Stand-Up & Lay-Down (`ref_standup`, `2.6 s`)
+- `u: 0 -> 1` for stand-up (`dur = 260`); `u: 1 -> 0` for lay-down (`dur = 260 + 35` settle ticks, with smooth balance taper `bal = max(r.bal, 0.70 * quintic(min(1, u / 0.16)))`).
+- Ramps body pitch $0 \to \pm 1.30\text{ rad}$ ($\pm 74.5^\circ$), delays trailing-leg tuck until `u > 0.16` (capped at $\pm 1.98\text{ rad}$ for zero self-collision), and blends `q_sup` over `u: 0 -> 0.24` into `eq_support_leg(p_can, q_trail)`.
+- **Why it stays in place (`~0.25–0.33 m` instead of `2.5–3.7 m`)**:
+  1. **Gravity-droop compensation (`±0.10 rad`)**: offsets static leg PD droop under 17.4 kg load so the grounded wheel stays directly under the CoM.
+  2. **Clamped leg velocity feedforward (`cmd_qdf/qdb`, `0.85 * leg_kd * qd_ref`, clamped to `±2.5 rad/s`)**: eliminates the `-leg_kd * qd` dynamic tracking lag that previously left the wheel behind the CoM during lift.
+  3. **Wheel-encoder position anchor (`p->pos_odom`)**: integrates support-wheel velocity `v_piv * dt` during `STANDUP`, `LAYDOWN`, and stationary `BALANCE` (`|vx_cmd| < 0.05`) and applies gentle CoM leg trim (`dq_x = clip(0.45 * pos_odom, ±0.25)`) plus velocity return (`vx_hold = clip(-1.8 * pos_odom, ±0.70)`), keeping stand-up, 60 N push recovery, and lay-down within a tight spot (`6.7–8.2 Nm` wheel torque).
 
-### 3.4 Unclamped-Equilibrium Somersault (`ref_somersault_ex`, `3.4 s` per 180°)
-Executes a non-jumping, continuously balanced 180° flip (`pitch: 0 -> +pi`, pivoting on the leading wheel):
-1. **Rise (`u <= 0.45`)**: pitch `0 -> +pi/2`, delayed tuck of trailing leg (`u > 0.15`, `+pi/2 -> +1.98 rad`), support leg tracks `eq_support_leg`.
-2. **Invert (`0.45 < u <= 0.80`)**: pitch `+pi/2 -> 0.85*pi`, upper leg extends forward (`+1.98 -> q_mid`), support leg tracks **`min(eq_support_leg(...), 2.24 rad)`**.
-   - *Why `2.24 rad` matters*: an earlier `1.80 rad` cap left the CoM `+10 cm` ahead of the pivot wheel, causing `18 Nm` full-throttle braking bursts and `+1.8 m/s` touchdown surges. Raising the cap to `2.24 rad` (still below `max_leg_pos = 2.356 rad`) cuts peak wheel torque to **`11.0 Nm`** and peak impact force to **`164 N`**.
-3. **Soft touchdown (`u > 0.80`)**: pitch `0.85*pi -> pi`, leading leg reaches `q_land`, support leg blends smoothly from `min(q_eq, 2.24)` to `+pi/2` via `w_end = quintic((t - 0.35) / 0.65)`, and `bal` tapers `1 -> 0` over `u: 0.90 -> 1.00`.
-
+### 3.4 Single-Wave Continuous Somersault (`ref_somersault_smooth`, `3.8 s` per 180°)
+Executes a truly continuous, non-jumping 180° flip (`pitch: 0 -> +pi`, pivoting on the leading wheel) with **zero mid-flip stops or arm whips**:
+1. **Uninterrupted pitch wave**: uses a single smooth monotonic curve instead of stop-start piecewise quintics—pure cosine ease `0.5 * pi * (1 - cos(pi * u))` on discrete/final flips and `pi * (u - 0.05 * sin(2*pi*u))` on middle continuous flips—so body angular rate never pauses mid-flip.
+2. **Single unhurried upper-arm sweep**: gentle clearance tuck `+pi/2 -> +1.80 rad` (`u = 0.14..0.34`, guaranteeing `0` self-collisions) followed by one long sweep `+1.80 -> -pi/2` over `62%` of the flip (`u = 0.34..0.96`).
+3. **Stop-safe equilibrium cap (`2.05 rad`)**: tracks `min(eq_support_leg(p_can, q_trail), 2.05 rad)` and blends smoothly to `+pi/2` over `u = 0.80..1.00`. Staying `0.30 rad` inside the `+2.356 rad` mechanical stop prevents the support leg from ever bumping the joint limit (even with NN residual), eliminating mid-flip rebalance bounces (`peakF = 138.4 N`, `tw = 11.2 Nm`).
 - **Exact 4-way symmetry map**: one canonical `(p_can, q_sup, q_trail)` trajectory generates all 4 flip combinations (`forward/backward × upright/inverted`):
   - Upright fwd: `(p_can, q_sup, q_trail)`
   - Inverted fwd: `(pi + p_can, q_trail, q_sup)`
   - Upright bwd: `(-p_can, -q_trail, -q_sup)`
   - Inverted bwd: `(pi - p_can, -q_sup, -q_trail)`
-- **Continuous multi-somersault (`SLAB_GOAL_SOMERSAULT_CONT`)**: runs 4×180° (`720°`) with a `28`-tick (`0.28 s`) rolling handoff at `vx = 0.25 m/s` between flips instead of stopping, then brakes gently for `60` ticks after the 4th flip.
+- **Continuous multi-somersault (`SLAB_GOAL_SOMERSAULT_CONT`)**: chains 4×180° (`720°`) with a `12`-tick (`0.12 s`) fluid rolling handoff (`vx = 0.25 m/s`) between flips and a `60`-tick smooth stop after the 4th flip.
+- *(Obstacle vault and vertical step climb retain `ref_somersault_ex` with custom `q_mid` / `q_land` geometry tailored to clearing barriers and step edges.)*
 
 ### 3.5 Wide-Reach Obstacle Vault + 2-Wheel Hurdle (`SLAB_STATE_VAULT`)
 Eliminates trailing-wheel barrier ramming via two stages:
@@ -138,11 +139,11 @@ Executed every `10 ms` (100 Hz) using only `g_b`, `gyro`, encoders, `SlabAiComma
 - Leg residuals (`act_cmd[0..1]`): smooth low-pass $\alpha = 0.35$ (prevents high-frequency leg chatter).
 - Wheel torque residuals (`act_cmd[2..3]`): crisp low-pass $\alpha = 0.85$ (preserves fast balance bandwidth).
 
-### 5.2 Leg Position PD + Mechanical End-Stop Preload
-At the folded `-pi` stop (`cmd_qf <= min_leg_pos + 0.02`), NN residual & leg trim are zeroed and a `-0.25 rad` PD preload holds the leg snugly against the mechanical stop without chatter. Otherwise:
+### 5.2 Leg Position PD, Low-Stance ZOH Stability & End-Stop Preload
+At the folded `-pi` stop (`cmd_qf <= min_leg_pos + 0.02`), NN residual & leg trim are zeroed and a `-0.25 rad` PD preload holds the leg snugly against the mechanical stop without chatter. In extended flat 4-wheel stance (`flat_low`: `b_w < 0.05 && |cmd_qf| < 0.8 && |cmd_qb| < 0.8`, i.e., `QUAD_LOW` at `±0.30 rad`), NN leg residuals are zeroed and `leg_kd` is capped at `10.0 Nm/(rad/s)` to satisfy the 100 Hz zero-order-hold stability condition $K_d \Delta t / I_{\text{eff}} < 2$ against the stiff wheel-ground kinematic loop (preventing 50 Hz vertical chatter; holds `z` steady to `0.14 mm` at `14.8 Nm`). Otherwise:
 $$q_{f,\text{des}} = \operatorname{clip}\!\left(q_{f,\text{cmd}} + 0.25\,a_0 + \text{leg\_trim}_f,\; q_{\min},\; q_{\max}\right)$$
-$$\tau_{fl} = \operatorname{clip}\!\left(K_{p,\text{leg}}(q_{f,\text{des}} - q_f) - K_{d,\text{leg}}\dot{q}_f,\; -\tau_{\text{leg,max}},\; +\tau_{\text{leg,max}}\right)$$
-Default gains: $K_{p,\text{leg}} = 175\text{ Nm/rad}$, $K_{d,\text{leg}} = 17\text{ Nm/(rad/s)}$.
+$$\tau_{fl} = \operatorname{clip}\!\left(K_{p,\text{leg}}(q_{f,\text{des}} - q_f) + K_{d,\text{eff}}(\dot{q}_{f,\text{cmd}} - \dot{q}_f),\; -\tau_{\text{leg,max}},\; +\tau_{\text{leg,max}}\right)$$
+Default gains: $K_{p,\text{leg}} = 175\text{ Nm/rad}$, $K_{d,\text{leg}} = 17\text{ Nm/(rad/s)}$ (`10.0` in `flat_low`).
 
 ### 5.3 4-Wheel Drive & Anti-Endo Gate
 $$\tau_{\text{quad}} = \operatorname{clip}\!\left(14.0\,(v_{x,\text{cmd}} - v_{\text{est}}),\; -\tau_{\text{lim}},\; +\tau_{\text{lim}}\right), \qquad \tau_{\text{lim}} = \begin{cases} 2.8\text{ Nm} & |v_{x,\text{cmd}}| < 0.25 \\ 14.0\text{ Nm} & \text{otherwise} \end{cases}$$

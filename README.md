@@ -68,12 +68,12 @@ In `firmware/esp32_app/main/main.c` (`libslab/CMakeLists.txt` compiles `slab_ai_
 ## Verified Simulation Performance (Real Self-Collision Enabled)
 
 ### 1. Unified 12-Phase Continuous 100% C99 Showcase (`eval_results/demo/`)
-Driven end-to-end by `slab_planner_step()` + `slab_ai_step()` in `libslab.so` with realistic ODrive back-EMF torque-speed derating (**20.9 µs/tick**, **78.41 s**, **12/12 phases**, **1.9% airborne**, **`0` self-collisions**, **`318.3 N` peak force across the entire run**, ending folded flat in `COMPACT` atop the 18 cm plateau at `x = +24.40 m`, `axles_z = [0.262, 0.262] m`):
-- **Phases 1–3**: Symmetric `COMPACT (-pi, -pi)` 4-wheel drive → slow counterweight unfold to `QUAD_TALL` in place (`3 cm` drift, `7.6 Nm` peak wheel torque, `119.2 N` peak force) → `QUAD_LOW` 4-wheel drive.
-- **Phases 4–8**: Auto-rise to `QUAD_TALL` → 4→2 front stand-up + **60 N push** → upright 2-wheel driving + arm shift → soft 2→4 landing → 4→2 back stand-up → soft 2→4 landing (`self = 0`, `nw = 0`).
-- **Phase 9**: Slow continuous **+720.0°** somersaults (4×180° in a row, `self = 0`, `nw = 0`, `164.1 N` peak force, `11.0 Nm` peak wheel torque).
-- **Phase 10**: Graceful ToF **18 cm × 15 cm obstacle vault + 2-wheel trailing-leg hurdle** (`+180.0°`, `self = 0`, `nw = 0`, `136.9 N` peak obstacle contact force, `13.3 Nm` peak wheel torque).
-- **Phase 11**: Graceful ToF **18 cm vertical step climb** from inverted start (`+180.0°`, `self = 0`, `nw = 0`, `166.9 N` peak force, `11.0 Nm` peak wheel torque, `z = 0.61 m`).
+Driven end-to-end by `slab_planner_step()` + `slab_ai_step()` in `libslab.so` with realistic ODrive back-EMF torque-speed derating (**19.3 µs/tick**, **79.35 s**, **12/12 phases**, **1.5% airborne**, **`0` self-collisions**, ending folded flat in `COMPACT` atop the 18 cm plateau at `x = +20.77 m`, `axles_z = [0.262, 0.262] m`):
+- **Phases 1–3**: Symmetric `COMPACT (-pi, -pi)` 4-wheel drive → slow counterweight unfold to `QUAD_TALL` in place (`3 cm` drift, `7.6 Nm` peak wheel torque, `119.2 N` peak force) → rock-solid `QUAD_LOW` wide-stance drive (`0.1°` pitch err, `41.0 N` peak force, `0.14 mm` height ptp).
+- **Phases 4–8**: In-place 4→2 front stand-up + **60 N push** (`+0.27 m` net travel, `8.2 Nm`, `69.0 N`) → upright 2-wheel driving + arm shift (`0.6°` pitch err, `3.9 Nm`) → soft 2→4 landing (`+0.33 m`) → in-place 4→2 back stand-up (`-0.28 m`, `6.7 Nm`, `62.2 N`) → soft 2→4 landing (`-0.21 m`, `8.1 Nm`, `self = 0`, `nw = 0`).
+- **Phase 9**: Continuous zero-pause **+720.0°** somersaults (4×180° single-wave flips, `self = 0`, `nw = 0`, `138.4 N` peak force, `11.2 Nm` peak wheel torque).
+- **Phase 10**: Graceful ToF **18 cm × 15 cm obstacle vault + 2-wheel trailing-leg hurdle** (`+180.0°`, `self = 0`, `nw = 0`, `154.5 N` peak obstacle contact force, `13.3 Nm` peak wheel torque).
+- **Phase 11**: Graceful ToF **18 cm vertical step climb** from inverted start (`+180.0°`, `self = 0`, `nw = 0`, `11.0 Nm` peak wheel torque, `z = 0.61 m`).
 - **Phase 12**: Collision-free fold back into symmetric `COMPACT (-pi, -pi)` atop the upper plateau (`self = 0`, `nw = 0`, `151.6 N` peak force).
 
 ### 2. C99 Sim-to-Real Online Self-Tuning Proof (`eval_results/demo/`)

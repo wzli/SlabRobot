@@ -66,17 +66,21 @@ class WholeBodyBaseController:
         else:
             use_front, v_est = True, 0.5 * (wf + wb) * spec.wheel_radius
 
-        # Leg PD with residual RL offset; at folded -pi stop, zero residual + apply -0.25 rad end-stop preload
+        # Leg PD with balance-gated residual RL offset (zero in pure 4W mode to prevent wiggle);
+        # at folded -pi stop, zero residual + apply -0.25 rad end-stop preload
+        b = float(np.clip(cmd.balance_mode, 0.0, 1.0))
+        flat_low = b < 0.05 and abs(cmd.q_f) < 0.8 and abs(cmd.q_b) < 0.8
+        res_gate = 0.0 if flat_low else 1.0
+        kd_eff = min(g.kd_leg, 10.0) if flat_low else g.kd_leg
         f_stop = cmd.q_f <= spec.min_leg_pos + 0.02
         b_stop = cmd.q_b <= spec.min_leg_pos + 0.02
-        qf_des = float(np.clip(cmd.q_f + (0.0 if f_stop else residual_leg_dq[0]), spec.min_leg_pos, spec.max_leg_pos))
-        qb_des = float(np.clip(cmd.q_b + (0.0 if b_stop else residual_leg_dq[1]), spec.min_leg_pos, spec.max_leg_pos))
+        qf_des = float(np.clip(cmd.q_f + (0.0 if f_stop else res_gate * residual_leg_dq[0]), spec.min_leg_pos, spec.max_leg_pos))
+        qb_des = float(np.clip(cmd.q_b + (0.0 if b_stop else res_gate * residual_leg_dq[1]), spec.min_leg_pos, spec.max_leg_pos))
         qf_pd, qb_pd = qf_des - (0.25 if f_stop else 0.0), qb_des - (0.25 if b_stop else 0.0)
-        tau_fl = float(np.clip(g.kp_leg * (qf_pd - qf) - g.kd_leg * qdf, -spec.leg_max_torque, spec.leg_max_torque))
-        tau_bl = float(np.clip(g.kp_leg * (qb_pd - qb) - g.kd_leg * qdb, -spec.leg_max_torque, spec.leg_max_torque))
+        tau_fl = float(np.clip(g.kp_leg * (qf_pd - qf) - kd_eff * qdf, -spec.leg_max_torque, spec.leg_max_torque))
+        tau_bl = float(np.clip(g.kp_leg * (qb_pd - qb) - kd_eff * qdb, -spec.leg_max_torque, spec.leg_max_torque))
 
         # 4-wheel speed regulator + active anti-endo pitch stabilization (only when purely 4-wheel grounded)
-        b = float(np.clip(cmd.balance_mode, 0.0, 1.0))
         quad_lim = 2.8 if abs(cmd.vx) < 0.25 else 14.0
         tau_quad = float(np.clip(g.kv_quad * (cmd.vx - v_est), -quad_lim, quad_lim))
         quad_perr = wrap_angle(pitch - cmd.pitch)
