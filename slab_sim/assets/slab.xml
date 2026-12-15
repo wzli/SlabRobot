@@ -1,0 +1,101 @@
+<mujoco model="slab_robot_urdf_concept">
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.00500" gravity="0 0 -9.81" integrator="implicitfast" solver="Newton" iterations="30" cone="elliptic"/>
+  <visual>
+    <global offwidth="1280" offheight="720"/>
+    <headlight diffuse="0.7 0.7 0.7" ambient="0.35 0.35 0.35" specular="0.2 0.2 0.2"/>
+    <rgba haze="0.15 0.22 0.30 1"/>
+  </visual>
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.32 0.46 0.65" rgb2="0.08 0.12 0.18" width="512" height="3072"/>
+    <texture type="2d" name="groundplane" builtin="checker" mark="edge" rgb1="0.86 0.89 0.92" rgb2="0.74 0.79 0.84" markrgb="0.45 0.50 0.56" width="300" height="300"/>
+    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="5 5" reflectance="0.12"/>
+  </asset>
+  <worldbody>
+    <light pos="0 -3 4" dir="0 0.5 -1" directional="true" castshadow="true"/>
+    <light pos="3 3 5" dir="-0.4 -0.4 -1" directional="false" diffuse="0.4 0.4 0.4"/>
+    <geom name="floor" type="plane" size="40 40 0.1" material="groundplane" friction="1.000 0.015 0.002" contype="1" conaffinity="15"/>
+
+    <body name="body" pos="0.0000 0.0000 0.4600">
+      <inertial pos="0 0 0" mass="7.2202" diaginertia="0.05787 0.13318 0.18361"/>
+      <freejoint name="root"/>
+      <site name="imu" pos="0 0 0" size="0.015" rgba="1 0.2 0.2 0.8"/>
+      <geom name="body_col" type="box" size="0.2400 0.1500 0.0400" friction="0.55 0.01 0.001" rgba="0.38 0.68 0.86 1" contype="8" conaffinity="1"/>
+      <geom name="body_front_bar" type="box" pos="0.2220 0 0" size="0.019 0.1380 0.0420" rgba="0.96 0.48 0.12 1" contype="0" conaffinity="0"/>
+      <geom name="body_top_stripe" type="box" pos="0 0 0.0410" size="0.1728 0.03 0.002" rgba="0.14 0.22 0.32 1" contype="0" conaffinity="0"/>
+      <geom name="body_rail_l" type="box" pos="0 0.1350 0" size="0.2420 0.016 0.0430" rgba="0.72 0.76 0.80 1" contype="0" conaffinity="0"/>
+      <geom name="body_rail_r" type="box" pos="0 -0.1350 0" size="0.2420 0.016 0.0430" rgba="0.72 0.76 0.80 1" contype="0" conaffinity="0"/>
+
+      <body name="front_leg_body" pos="0.20000 0 0">
+        <inertial pos="0.1500 0.0000 0.0195" mass="1.4620" diaginertia="0.02535 0.03619 0.06037"/>
+        <joint name="front_leg" type="hinge" axis="0 -1 0" limited="true" range="-3.14159 2.35619" armature="0.0400" damping="0.5000" frictionloss="0.3000"/>
+        <geom name="fleg_hip_l" type="cylinder" pos="0 0.1620 0" size="0.042 0.022" euler="1.5707963 0 0" rgba="0.28 0.45 0.62 1" contype="0" conaffinity="0"/>
+        <geom name="fleg_hip_r" type="cylinder" pos="0 -0.1620 0" size="0.042 0.022" euler="1.5707963 0 0" rgba="0.28 0.45 0.62 1" contype="0" conaffinity="0"/>
+        <geom name="fleg_arm_l" type="capsule" fromto="0 0.1620 0.022 0.34667 0.1620 0.022" size="0.0115" friction="0.55 0.01 0.001" rgba="0.48 0.52 0.56 1" contype="2" conaffinity="5"/>
+        <geom name="fleg_arm_r" type="capsule" fromto="0 -0.1620 0.022 0.34667 -0.1620 0.022" size="0.0115" friction="0.55 0.01 0.001" rgba="0.48 0.52 0.56 1" contype="2" conaffinity="5"/>
+        <geom name="fleg_cross" type="box" pos="0.3085 0 0.047" size="0.015 0.1620 0.005" friction="0.55 0.01 0.001" rgba="0.20 0.34 0.58 1" contype="2" conaffinity="13"/>
+        <site name="front_axle" pos="0.34667 0 0" size="0.01" rgba="0.9 0.5 0.1 0.5"/>
+        
+        <body name="front_left_wheel_body" pos="0.34667 0.20000 0">
+          <inertial pos="0 0 0" mass="1.8175" diaginertia="0.00347 0.00619 0.00347"/>
+          <joint name="front_left_wheel" type="hinge" axis="0 1 0" armature="0.0030" damping="0.0800" frictionloss="0.0500"/>
+          <geom name="front_left_wheel_col" type="cylinder" size="0.08250 0.02500" euler="1.5707963 0 0" friction="1.000 0.012 0.002" solref="0.008 1.0" solimp="0.92 0.98 0.001" rgba="0.16 0.17 0.19 1" contype="2" conaffinity="5"/>
+          <geom name="front_left_wheel_rim" type="cylinder" size="0.05445 0.02600" euler="1.5707963 0 0" rgba="0.82 0.84 0.88 1" contype="0" conaffinity="0"/>
+          <geom name="front_left_wheel_spoke1" type="box" size="0.04785 0.02700 0.007" rgba="0.22 0.25 0.30 1" contype="0" conaffinity="0"/>
+          <geom name="front_left_wheel_spoke2" type="box" size="0.007 0.02700 0.04785" rgba="0.95 0.45 0.12 1" contype="0" conaffinity="0"/>
+        </body>
+        
+        <body name="front_right_wheel_body" pos="0.34667 -0.20000 0">
+          <inertial pos="0 0 0" mass="1.8175" diaginertia="0.00347 0.00619 0.00347"/>
+          <joint name="front_right_wheel" type="hinge" axis="0 1 0" armature="0.0030" damping="0.0800" frictionloss="0.0500"/>
+          <geom name="front_right_wheel_col" type="cylinder" size="0.08250 0.02500" euler="1.5707963 0 0" friction="1.000 0.012 0.002" solref="0.008 1.0" solimp="0.92 0.98 0.001" rgba="0.16 0.17 0.19 1" contype="2" conaffinity="5"/>
+          <geom name="front_right_wheel_rim" type="cylinder" size="0.05445 0.02600" euler="1.5707963 0 0" rgba="0.82 0.84 0.88 1" contype="0" conaffinity="0"/>
+          <geom name="front_right_wheel_spoke1" type="box" size="0.04785 0.02700 0.007" rgba="0.22 0.25 0.30 1" contype="0" conaffinity="0"/>
+          <geom name="front_right_wheel_spoke2" type="box" size="0.007 0.02700 0.04785" rgba="0.95 0.45 0.12 1" contype="0" conaffinity="0"/>
+        </body>
+      </body>
+
+      <body name="back_leg_body" pos="-0.20000 0 0">
+        <inertial pos="-0.1500 0.0000 -0.0195" mass="1.4620" diaginertia="0.02535 0.03619 0.06037"/>
+        <joint name="back_leg" type="hinge" axis="0 -1 0" limited="true" range="-3.14159 2.35619" armature="0.0400" damping="0.5000" frictionloss="0.3000"/>
+        <geom name="bleg_hip_l" type="cylinder" pos="0 0.1620 0" size="0.042 0.022" euler="1.5707963 0 0" rgba="0.32 0.38 0.44 1" contype="0" conaffinity="0"/>
+        <geom name="bleg_hip_r" type="cylinder" pos="0 -0.1620 0" size="0.042 0.022" euler="1.5707963 0 0" rgba="0.32 0.38 0.44 1" contype="0" conaffinity="0"/>
+        <geom name="bleg_arm_l" type="capsule" fromto="0 0.1620 -0.022 -0.34667 0.1620 -0.022" size="0.0115" friction="0.55 0.01 0.001" rgba="0.42 0.46 0.50 1" contype="4" conaffinity="3"/>
+        <geom name="bleg_arm_r" type="capsule" fromto="0 -0.1620 -0.022 -0.34667 -0.1620 -0.022" size="0.0115" friction="0.55 0.01 0.001" rgba="0.42 0.46 0.50 1" contype="4" conaffinity="3"/>
+        <geom name="bleg_cross" type="box" pos="-0.3085 0 -0.047" size="0.015 0.1620 0.005" friction="0.55 0.01 0.001" rgba="0.22 0.28 0.38 1" contype="4" conaffinity="11"/>
+        <site name="back_axle" pos="-0.34667 0 0" size="0.01" rgba="0.1 0.7 0.9 0.5"/>
+        
+        <body name="back_left_wheel_body" pos="-0.34667 0.20000 0">
+          <inertial pos="0 0 0" mass="1.8175" diaginertia="0.00347 0.00619 0.00347"/>
+          <joint name="back_left_wheel" type="hinge" axis="0 1 0" armature="0.0030" damping="0.0800" frictionloss="0.0500"/>
+          <geom name="back_left_wheel_col" type="cylinder" size="0.08250 0.02500" euler="1.5707963 0 0" friction="1.000 0.012 0.002" solref="0.008 1.0" solimp="0.92 0.98 0.001" rgba="0.16 0.17 0.19 1" contype="4" conaffinity="3"/>
+          <geom name="back_left_wheel_rim" type="cylinder" size="0.05445 0.02600" euler="1.5707963 0 0" rgba="0.82 0.84 0.88 1" contype="0" conaffinity="0"/>
+          <geom name="back_left_wheel_spoke1" type="box" size="0.04785 0.02700 0.007" rgba="0.22 0.25 0.30 1" contype="0" conaffinity="0"/>
+          <geom name="back_left_wheel_spoke2" type="box" size="0.007 0.02700 0.04785" rgba="0.95 0.45 0.12 1" contype="0" conaffinity="0"/>
+        </body>
+        
+        <body name="back_right_wheel_body" pos="-0.34667 -0.20000 0">
+          <inertial pos="0 0 0" mass="1.8175" diaginertia="0.00347 0.00619 0.00347"/>
+          <joint name="back_right_wheel" type="hinge" axis="0 1 0" armature="0.0030" damping="0.0800" frictionloss="0.0500"/>
+          <geom name="back_right_wheel_col" type="cylinder" size="0.08250 0.02500" euler="1.5707963 0 0" friction="1.000 0.012 0.002" solref="0.008 1.0" solimp="0.92 0.98 0.001" rgba="0.16 0.17 0.19 1" contype="4" conaffinity="3"/>
+          <geom name="back_right_wheel_rim" type="cylinder" size="0.05445 0.02600" euler="1.5707963 0 0" rgba="0.82 0.84 0.88 1" contype="0" conaffinity="0"/>
+          <geom name="back_right_wheel_spoke1" type="box" size="0.04785 0.02700 0.007" rgba="0.22 0.25 0.30 1" contype="0" conaffinity="0"/>
+          <geom name="back_right_wheel_spoke2" type="box" size="0.007 0.02700 0.04785" rgba="0.95 0.45 0.12 1" contype="0" conaffinity="0"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="act_front_leg" joint="front_leg" gear="1" ctrllimited="true" ctrlrange="-110.00 110.00"/>
+    <motor name="act_back_leg" joint="back_leg" gear="1" ctrllimited="true" ctrlrange="-110.00 110.00"/>
+    <motor name="act_fl_wheel" joint="front_left_wheel" gear="1" ctrllimited="true" ctrlrange="-18.00 18.00"/>
+    <motor name="act_fr_wheel" joint="front_right_wheel" gear="1" ctrllimited="true" ctrlrange="-18.00 18.00"/>
+    <motor name="act_bl_wheel" joint="back_left_wheel" gear="1" ctrllimited="true" ctrlrange="-18.00 18.00"/>
+    <motor name="act_br_wheel" joint="back_right_wheel" gear="1" ctrllimited="true" ctrlrange="-18.00 18.00"/>
+  </actuator>
+  <sensor>
+    <framequat name="imu_quat" objtype="site" objname="imu"/>
+    <gyro name="imu_gyro" site="imu"/>
+    <framelinvel name="body_linvel" objtype="site" objname="imu"/>
+  </sensor>
+</mujoco>
