@@ -32,6 +32,10 @@ class TerrainConfig:
     friction: float = 1.0
     demo_obstacle_x: float = 6.20
     demo_step_x: float = 9.20
+    demo_obstacle2_x: float = 0.0
+    demo_obstacle2_height: float = 0.22
+    demo_step2_x: float = 0.0
+    demo_step2_height: float = 0.22
 
 
 @dataclass
@@ -134,8 +138,16 @@ def _terrain_xml(t: TerrainConfig) -> str:
             lines.append(_box(f"bump_{i}", (t.start_x + i * 0.42, 0, 0.5 * bh), (0.5 * bw, 1.8, 0.5 * bh), "0.55 0.50 0.44 1", fr))
     elif t.kind == "demo_course":
         lines.append(_box("demo_obstacle", (t.demo_obstacle_x + 0.5 * w, 0, 0.5 * h), (0.5 * w, 10.0, 0.5 * h), "0.86 0.36 0.20 1", fr))
-        lines.append(_box("demo_step", (t.demo_step_x + 6.0, 0, 0.5 * h), (6.0, 10.0, 0.5 * h), "0.44 0.52 0.62 1", fr))
+        if t.demo_obstacle2_x > 0.0:
+            h2 = t.demo_obstacle2_height
+            lines.append(_box("demo_obstacle_tall", (t.demo_obstacle2_x + 0.5 * w, 0, 0.5 * h2), (0.5 * w, 10.0, 0.5 * h2), "0.72 0.18 0.22 1", fr))
+        step_len = (t.demo_step2_x - t.demo_step_x) if t.demo_step2_x > t.demo_step_x else 12.0
+        lines.append(_box("demo_step", (t.demo_step_x + 0.5 * step_len, 0, 0.5 * h), (0.5 * step_len, 10.0, 0.5 * h), "0.44 0.52 0.62 1", fr))
         lines.append(_box("demo_step_edge", (t.demo_step_x + 0.015, 0, h - 0.008), (0.015, 10.0, 0.008), "0.96 0.65 0.12 1"))
+        if t.demo_step2_x > t.demo_step_x:
+            h_tot = h + t.demo_step2_height
+            lines.append(_box("demo_step_tall", (t.demo_step2_x + 6.0, 0, 0.5 * h_tot), (6.0, 10.0, 0.5 * h_tot), "0.34 0.42 0.54 1", fr))
+            lines.append(_box("demo_step_tall_edge", (t.demo_step2_x + 0.015, 0, h_tot - 0.008), (0.015, 10.0, 0.008), "0.95 0.32 0.20 1"))
     return "\n".join(lines)
 
 

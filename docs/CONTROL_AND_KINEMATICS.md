@@ -62,14 +62,13 @@ Run in reverse (`u: 1 -> 0`, `dur = 420` ticks):
 2. Sweep `back_leg` over the top (`+pi/2 -> -pi`) while `front_leg` continuously tracks `eq_support_leg(1.18, q_trail)` (zero self-collision).
 3. Fold `front_leg` underneath (`q_eq -> -pi`) while pitching smoothly back to `0` and tapering `bal -> 0`.
 
-### 3.3 In-Place 4↔2 Stand-Up & Wiggle-Free Lay-Down (`ref_standup`, `2.6 s`)
-- `u: 0 -> 1` for stand-up (`dur = 260`); `u: 1 -> 0` for lay-down (`dur = 260 + 35` settle ticks, with smooth balance taper `bal = max(r.bal, 0.70 * quintic(min(1, u / 0.16)))`).
-- Ramps body pitch $0 \to \pm 1.30\text{ rad}$ ($\pm 74.5^\circ$), delays trailing-leg tuck until `u > 0.16` (capped at $\pm 1.98\text{ rad}$ for zero self-collision), and blends `q_sup` over `u: 0 -> 0.24` into `eq_support_leg(p_can, q_trail)`.
-- **Why it stays in place (`~0.23–0.28 m` instead of `2.5–3.7 m`) and never oscillates on lay-down**:
-  1. **Gravity-droop compensation (`±0.10 rad`)**: offsets static leg PD droop under 17.4 kg load so the grounded wheel stays directly under the CoM.
-  2. **Clamped leg velocity feedforward (`cmd_qdf/qdb`, `0.85 * leg_kd * qd_ref` on stand-up, `0.50` on lay-down, clamped to `±2.5 rad/s`)**: eliminates the `-leg_kd * qd` dynamic tracking lag that previously left the wheel behind the CoM.
-  3. **Wheel-encoder position anchor (`p->pos_odom`)**: integrates support-wheel velocity `v_piv * dt` during `STANDUP`, `LAYDOWN`, and stationary `BALANCE` (`|vx_cmd| < 0.05`) and applies gentle CoM leg trim (`k_dq = 0.45` stand-up / `0.15` lay-down, clamped `±0.25 rad`) plus velocity return (`k_pos = 1.8` stand-up / `0.8` lay-down, clamped `±0.70 m/s`), keeping stand-up, 60 N push recovery, and lay-down within a tight spot (`6.7–9.6 Nm` wheel torque).
-  4. **Latched lay-down entry blend (`start_qf`, `start_qb`)**: when entering `SLAB_STATE_LAYDOWN`, the planner latches `(cur_qf, cur_qb)` and quintically blends into the canonical lay-down curve over the first 30% of `dur`. This eliminates step jumps in the upper arm when transitioning straight out of `balance_arm_offset != 0` driving (cutting front lay-down peak wheel torque from `18.0 Nm -> 9.6 Nm` and landing force from `173 N -> 115 N` with zero 3 Hz pitch oscillation).
+### 3.3 In-Place 4→2 Stand-Up & Direct-Equilibrium Wiggle-Free 2→4 Lay-Down (`2.6 s` / `2.8 s`)
+- **Stand-up (`SLAB_STATE_STANDUP`, `dur = 260`)**: ramps body pitch $0 \to \pm 1.30\text{ rad}$ ($\pm 74.5^\circ$), delays trailing-leg tuck until `u > 0.16` (capped at $\pm 1.98\text{ rad}$ for zero self-collision), blends `q_sup` over `u: 0 -> 0.24` into `eq_support_leg(p_can, q_trail)`, and adds gravity-droop compensation (`±0.10 rad`), clamped leg velocity feedforward (`0.85 * leg_kd * qd_ref`, `±2.5 rad/s`), and wheel-encoder position anchor (`p->pos_odom`, `k_dq = 0.45`, `k_pos = 1.8`) to stand up in place (`~0.27 m`, `6.7–8.2 Nm`, `62–69 N`).
+- **Direct-equilibrium lay-down (`SLAB_STATE_LAYDOWN`, `dur = 280 + 35` settle ticks)**:
+  1. **Actual-state latching on tick 1**: latches `(start_qf, start_qb)`, actual IMU pitch `start_pitch`, and actual support-wheel speed `start_vx`—eliminating both braking jerks and arm-pose step jumps when laying down straight out of `balance_arm_offset != 0` driving.
+  2. **Smooth deceleration lead-in (`u_prog <= 0.14`)**: quintically tapers forward velocity `start_vx -> 0` over the first 24% while holding upright before starting the pitch descent.
+  3. **Direct upper-leg & live CoM equilibrium**: moves the upper leg directly from `start_q_up -> ±pi/2` (no detour up to `1.98` and back!) while solving `eq_support_leg(p_can, q_up, support_front)` every tick so CoM stays dead-center over the grounded wheel throughout the descent.
+  4. **Wide touchdown leg blend (`w_eq` over final 52%, `bal` over final 28%)**: smoothly opens the support leg to `∓pi/2` *before* pitch reaches `0°`, eliminating back-wheel bounce at touchdown (`6_laydown_front`: **`6.2 Nm` peak wheel torque, `56.0 N` peak force, `+5 cm` travel**; `8_laydown_back`: **`5.7 Nm`, `76.9 N`, `0.0%` airborne**).
 
 ### 3.4 Single-Wave Continuous Somersault (`ref_somersault_smooth`, `3.8 s` per 180°)
 Executes a truly continuous, non-jumping 180° flip (`pitch: 0 -> +pi`, pivoting on the leading wheel) with **zero mid-flip stops or arm whips**:
@@ -87,24 +86,24 @@ Executes a truly continuous, non-jumping 180° flip (`pitch: 0 -> +pi`, pivoting
 ### 3.5 Height-Adaptive Obstacle & Step Climbing: Upright Front-Lift vs. Somersault Escalation (`SLAB_STATE_VAULT` / `SLAB_STATE_CLIMB`)
 Rather than somersaulting over modest barriers or platforms, `use_front_lift()` selects an **upright non-somersault front-lift climb** whenever the target height fits inside its verified clearance envelope, and automatically escalates taller obstacles/steps to the wide-reach **somersault climb**:
 
-1. **Upright Front-Lift Stage 0 (`ref_front_lift_s0`, `2.7 s`)**:
-   - Uses a compact ToF standoff (`0.683 m` for box obstacles, `0.72 m` for vertical steps) — less than half the space required by a somersault.
-   - Executes a smooth back-wheelie bell curve $p_{\text{can}} = -p_{\text{lift}}\sin(\pi u)^{1.25}$ with droop-compensated back-wheel equilibrium (`q_eq - 0.10 rad`) and `0.80` leg velocity feedforward, lifting the front wheels high above the feature (`q_f: -pi/2 -> qf_lift -> q_land`) while rolling smoothly forward (`vx = 0.68` obstacle / `0.48` step) to place the front wheels cleanly past the barrier or onto the upper plateau — **without ever flipping upside down** (`dPitch = 0°`).
+1. **Low-Profile Upright Front-Lift Stage 0 (`ref_front_lift_s0`, `2.7 s`)**:
+   - Uses a compact ToF standoff (`0.82 m` for box obstacles, `0.74 m` for vertical steps) — less than half the space required by a somersault.
+   - Executes a gentle, minimal-clearance back-wheelie bell curve $p_{\text{can}} = -p_{\text{lift}}\sin(\pi u)^{1.25}$ (**only `25–32°` body pitch** instead of a high wheelie: `p_lift = 0.60 rad`, `qf_lift = +0.05 rad` for obstacles; `p_lift = 0.36 + 0.85*h`, `qf_lift = -0.45 + 2.0*h` for steps) with droop-compensated back-wheel equilibrium (`q_eq - 0.10 rad`) and `0.80` leg velocity feedforward, lifting the front wheels just high enough to clear the obstacle/step edge while rolling smoothly forward (`vx = 0.60` obstacle / `0.46` step) — **without ever flipping upside down** (`dPitch = 0°`).
 2. **Stage 1 (Trailing Wheel Clearance)**:
-   - **Box obstacles (`front_lift_obs_hurdle`, `2.4 s`, `ref_vault_hurdle`)**: shifts smoothly onto the far front wheels ($p_{\text{can}} = p_{\text{hurdle}}\sin(\pi u)^{1.3}$, `p_hurdle = min(1.24, 1.00 + 0.85 * h)`), tucks the back leg (`+pi/2 -> +1.98 -> +pi/2`), and rolls smoothly forward (`vx = 0.90 * sin(...)`) so the back wheels step over the barrier (`obsF = 224 N`, `self = 0`, `nw = 0`).
-   - **Vertical steps (`front_lift_step_pull`, `2.2 s` + `0.8 s` plateau stop)**: opens the front leg to `-pi/2` while tucking (`+pi/2 -> 0.90`) and re-extending (`0.90 -> +pi/2`) the back leg over the step lip at height-scaled pull-up speed (`0.68 m/s` up to `20 cm`, ramping to `0.92 m/s` for `22–26 cm`; `peakF = 147–179 N`, `tw = 9.3–14.1 Nm`).
-3. **Automatic Somersault Escalation (`step_height > 0.185 m` obstacles / `> 0.265 m` steps)**:
-   - Launches from wider ToF standoff (`1.88 m` obstacle / `1.86 m` step) using `ref_somersault_ex` (`3.6 s` / `3.4 s`) to arc the leading wheel over taller barriers, followed by `ref_vault_hurdle` (`p_hurdle = 1.05`) or grounded step pull-up.
+   - **Box obstacles (`front_lift_obs_hurdle`, `2.4 s`, `ref_vault_hurdle`)**: shifts smoothly onto the far front wheels ($p_{\text{can}} = p_{\text{hurdle}}\sin(\pi u)^{1.3}$, `p_hurdle = min(1.24, 1.00 + 0.85 * h)`), tucks the back leg (`+pi/2 -> +1.98 -> +pi/2`), and rolls smoothly forward (`vx = 0.90 * sin(...)`) so the back wheels step cleanly over the barrier (`obsF = 189–232 N`, `self = 0`, `nw = 0`).
+   - **Vertical steps (`front_lift_step_pull`, `2.2 s` + `0.8 s` plateau stop)**: opens the front leg to `-pi/2` while tucking (`+pi/2 -> 0.90`) and re-extending (`0.90 -> +pi/2`) the back leg over the step lip at `0.68 m/s` (`tw = 12.0 Nm`, `self = 0`, `nw = 0`).
+3. **Automatic Somersault Escalation (`step_height > 0.185 m` obstacles / `> 0.205 m` steps)**:
+   - Launches from wider ToF standoff (`1.88 m` obstacle / `1.86 m` step) using `ref_somersault_ex` (`3.6 s` / `3.4 s`) to arc the leading wheel over taller barriers (`22 cm` obstacle: `obsF = 186.7 N`, `tw = 12.4 Nm`; `+22 cm` 2nd-tier step to `40 cm` plateau: `tw = 11.0 Nm`), followed by `ref_vault_hurdle` (`p_hurdle = 1.05`) or grounded step pull-up (`0.68 m/s`).
 
 #### Verified Maximum Climbable Height Benchmark (`URDF_SPEC`, $r_w = 8.25\text{ cm}$, $l_{\text{leg}} = 34.7\text{ cm}$, $z_{\text{body}} = 42.9\text{ cm}$)
 All entries verified in MuJoCo with ODrive back-EMF torque-speed derating, live ToF approach, and strict **`self = 0, non_wheel = 0`**:
 
-| Feature Type | Method | Max Verified Height | % of Standing Height | Ratio to Wheel Radius | ToF Standoff | Peak Wheel Torque / Force |
-| --- | --- | --- | --- | --- | --- | --- |
-| **Box Obstacle (15 cm wide)** | **Upright Front-Lift (No Flip)** | **18 cm** *(20 cm static)* | 42% | 2.2× | `0.68 m` | `17.6 Nm` / `168–224 N` |
-| **Box Obstacle (15 cm wide)** | **Somersault Vault (Auto > 18.5 cm)** | **22 cm** *(24 cm static)* | 51% | 2.7× | `1.88 m` | `11.7 Nm` / `194 N` |
-| **Vertical Step Platform** | **Upright Front-Lift (No Flip)** | **26 cm** | **61%** | **3.15×** | `0.72 m` | `9.2–14.1 Nm` / `147–179 N` |
-| **Vertical Step Platform** | **Somersault Step Climb** | **24 cm** | 56% | 2.9× | `1.86 m` | `11.0 Nm` / `164–225 N` |
+| Feature Type | Method | Max Verified Height | Peak Lift Pitch | ToF Standoff | Peak Torque / Force |
+| --- | --- | --- | --- | --- | --- |
+| **Box Obstacle (15 cm wide)** | **Low-Profile Front-Lift (Auto `<= 18.5 cm`)** | **18 cm** *(20 cm static)* | `~28–32°` | `0.82 m` | `18.0 Nm` / `189–233 N` obs |
+| **Box Obstacle (15 cm wide)** | **Somersault Vault (Auto `> 18.5 cm`)** | **22 cm** *(24 cm static)* | `180°` flip | `1.88 m` | `12.4 Nm` / `187 N` obs |
+| **Vertical Step Platform** | **Low-Profile Front-Lift (Auto `<= 20.5 cm`)** | **26 cm** *(61% of body height!)* | `~25–33°` | `0.74 m` | `10.7–12.8 Nm` / `189–566 N` |
+| **Vertical Step Platform** | **Somersault Step Climb (Auto `> 20.5 cm`)** | **24 cm** | `180°` flip | `1.86 m` | `11.0 Nm` / `164–460 N` |
 
 *(Works identically from inverted starts via exact $\mathbb{Z}_2$ symmetry.)*
 

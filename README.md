@@ -67,21 +67,23 @@ In `firmware/esp32_app/main/main.c` (`libslab/CMakeLists.txt` compiles `slab_ai_
 
 ## Verified Simulation Performance (Real Self-Collision Enabled)
 
-### 1. Unified 12-Phase Continuous 100% C99 Showcase (`eval_results/demo/`)
-Driven end-to-end by `slab_planner_step()` + `slab_ai_step()` in `libslab.so` with realistic ODrive back-EMF torque-speed derating (**21.1 µs/tick**, **84.4 s**, **12/12 phases**, **1.36% airborne**, **`0` self-collisions**, **overall peak impact force `224.2 N`** — 1.3× body weight, ending folded flat in `COMPACT` atop the 18 cm plateau at `x = +20.55 m`, `axles_z = [0.262, 0.262] m`):
-- **Phases 1–3**: Symmetric `COMPACT (-pi, -pi)` 4-wheel drive → smooth strictly-monotone level-height unfold to `QUAD_TALL` (zero premature lift/pause, `0.0%` airborne, `6.9 Nm` peak wheel torque, `69.9 N` peak force) → rock-solid `QUAD_LOW` wide-stance drive (`0.1°` pitch err, `41.2 N` peak force, `0.14 mm` height ptp).
-- **Phases 4–8**: In-place 4→2 front stand-up + **60 N push** (`+0.27 m` net travel, `8.2 Nm`, `69.0 N`) → upright 2-wheel driving + arm shift (`0.6°` pitch err, `3.9 Nm`) → wiggle-free 2→4 landing (`+0.23 m`, `9.6 Nm`, `115.0 N`) → in-place 4→2 back stand-up (`-0.28 m`, `6.7 Nm`, `62.2 N`) → wiggle-free 2→4 landing (`-0.26 m`, `8.8 Nm`, `65.4 N`, `self = 0`, `nw = 0`).
+### 1. Unified 14-Phase Continuous 100% C99 Showcase (`eval_results/demo/`)
+Driven end-to-end by `slab_planner_step()` + `slab_ai_step()` in `libslab.so` with realistic ODrive back-EMF torque-speed derating (**20.8 µs/tick**, **107.6 s**, **14/14 phases**, **1.28% airborne**, **`0` self-collisions**, ending folded flat in `COMPACT` atop the **40 cm 2-tier upper plateau** at `x = +31.54 m`, `axles_z = [0.482, 0.482] m`):
+- **Phases 1–3**: Symmetric `COMPACT (-pi, -pi)` 4-wheel drive → smooth strictly-monotone level-height unfold to `QUAD_TALL` (zero premature lift/pause, `0.0%` airborne, `6.9 Nm`, `69.9 N`) → rock-solid `QUAD_LOW` wide-stance drive (`0.1°` pitch err, `41.2 N`, `0.14 mm` height ptp).
+- **Phases 4–8**: In-place 4→2 front stand-up + **60 N push** (`+0.27 m`, `8.2 Nm`, `69.0 N`) → upright 2-wheel driving + arm shift (`0.6°`, `3.9 Nm`) → butter-smooth direct-equilibrium 2→4 landing (**`+0.05 m` travel, `6.2 Nm`, `56.0 N` peak force**) → in-place 4→2 back stand-up (`-0.29 m`, `6.7 Nm`, `62.2 N`) → butter-smooth 2→4 landing (`0.0%` air, **`5.7 Nm`, `76.9 N`**, `self = 0`, `nw = 0`).
 - **Phase 9**: Continuous zero-pause **+720.0°** somersaults (4×180° single-wave flips, `self = 0`, `nw = 0`, `138.4 N` peak force, `11.2 Nm` peak wheel torque).
-- **Phase 10**: Upright non-somersault **Front-Lift 18 cm × 15 cm obstacle climb + 2-wheel hurdle** (`dPitch = 0.0°`, `self = 0`, `nw = 0`, `224.2 N` peak obstacle contact force, compact `0.68 m` ToF standoff).
-- **Phase 11**: Upright non-somersault **Front-Lift 18 cm vertical step climb** (`dPitch = 0.0°`, `self = 0`, `nw = 0`, `178.9 N` peak force, `9.3 Nm` peak wheel torque, `z = 0.61 m`).
-- **Phase 12**: Collision-free fold back into symmetric `COMPACT (-pi, -pi)` atop the upper plateau (`self = 0`, `nw = 0`, `151.6 N` peak force).
+- **Phase 10**: Low-profile upright **Front-Lift over 18 cm × 15 cm obstacle** (~`30°` lift pitch, `dPitch = 0.0°`, `self = 0`, `nw = 0`, `231.7 N` obsF, `0.82 m` ToF standoff).
+- **Phase 11**: Auto-escalated **Somersault Vault over taller 22 cm × 15 cm obstacle** (`+180.0°`, `self = 0`, `nw = 0`, `186.7 N` obsF, `12.4 Nm` peak wheel torque).
+- **Phase 12**: Low-profile upright **Front-Lift onto 18 cm step platform** (starting inverted from Phase 11 via $\mathbb{Z}_2$ symmetry! ~`25°` lift pitch, `dPitch = 0.0°`, `self = 0`, `nw = 0`, `12.0 Nm`, `z = 0.61 m`).
+- **Phase 13**: Auto-escalated **Somersault Climb onto taller +22 cm 2nd-tier step platform** (`+180.0°`, reaching **40 cm total height** `z = 0.83 m`, `self = 0`, `nw = 0`, `11.0 Nm`).
+- **Phase 14**: Collision-free fold back into symmetric `COMPACT (-pi, -pi)` atop the 40 cm upper plateau (`self = 0`, `nw = 0`, `151.6 N` peak force).
 
-### 2. Height-Capability Benchmark: Upright Front-Lift vs. Auto-Escalated Somersault (`URDF_SPEC`, ToF-Driven, `self = 0, nw = 0`)
+### 2. Height-Capability Benchmark: Low-Profile Front-Lift vs. Auto-Escalated Somersault (`URDF_SPEC`, ToF-Driven, `self = 0, nw = 0`)
 
-| Feature | Upright Front-Lift (No Flip) | Auto-Escalated Somersault |
+| Feature | Low-Profile Front-Lift (No Flip, `~25–33°` lift) | Auto-Escalated Somersault |
 | --- | --- | --- |
-| **Box Obstacle (15 cm wide)** | up to **18 cm** ToF (`20 cm` static) — `0.68 m` standoff, `168–224 N` | up to **22 cm** ToF (`24 cm` static, auto `> 18.5 cm`) — `1.88 m` standoff, `194 N` |
-| **Vertical Step Platform** | up to **26 cm** (**61%** of body height, **3.15×** wheel radius!) — `0.72 m` standoff, `147–179 N` | up to **24 cm** — `1.86 m` standoff, `164–225 N` |
+| **Box Obstacle (15 cm wide)** | up to **18 cm** ToF (`20 cm` static) — `0.82 m` standoff, `189–233 N` obs | up to **22 cm** ToF (`24 cm` static, auto `> 18.5 cm`) — `1.88 m` standoff, `187 N` obs |
+| **Vertical Step Platform** | up to **26 cm** (**61%** of body height, **3.15×** wheel radius!) — `0.74 m` standoff, `10.7–12.8 Nm` | up to **24 cm** (auto `> 20.5 cm`) — `1.86 m` standoff, `11.0 Nm` |
 
 ### 3. C99 Sim-to-Real Online Self-Tuning Proof (`eval_results/demo/`)
 `REAL_HW_SPEC` + `+35%` mass (~25 kg) + CoM shift (`+3.5 / -1.5 cm`) + `+4.0°` IMU pitch bias + `μ = 0.50` + `75%` torque + `10 ms` CAN latency + `35 N` push:

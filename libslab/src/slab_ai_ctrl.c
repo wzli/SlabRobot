@@ -618,10 +618,10 @@ void slab_ai_step(SlabAiController* ctrl, const SlabAiSensors* s,
 // 4. High-Level Stateful 100 Hz Planner (Full Mission Autonomy in Pure C99)
 // ---------------------------------------------------------------------------
 
-// Use upright non-somersault front-lift up to its measured ToF clearance envelope; escalate taller obstacles/steps to somersault.
+// Use low-profile upright front-lift for moderate heights; automatically escalate taller obstacles/steps to somersault.
 static bool use_front_lift(const SlabAiPlanner* p, SlabPlannerGoal goal) {
     if (goal == SLAB_GOAL_VAULT_OBSTACLE) return p->step_height <= 0.185f;
-    if (goal == SLAB_GOAL_CLIMB_STEP) return p->step_height <= 0.265f;
+    if (goal == SLAB_GOAL_CLIMB_STEP) return p->step_height <= 0.205f;
     return false;
 }
 
@@ -729,8 +729,8 @@ void slab_planner_set_goal(SlabAiPlanner* p, SlabPlannerGoal goal, float step_he
 
     if (p->state == SLAB_STATE_STEADY &&
         (p->goal == (int32_t)SLAB_GOAL_BALANCE_FRONT || p->goal == (int32_t)SLAB_GOAL_BALANCE_BACK)) {
-        p->state = SLAB_STATE_LAYDOWN; p->t = 0; p->dur = 260; p->pos_odom = 0.0f; p->z2_sym = p->inverted;
-        p->start_qf = p->cur_qf; p->start_qb = p->cur_qb;
+        p->state = SLAB_STATE_LAYDOWN; p->t = 0; p->dur = 280; p->pos_odom = 0.0f; p->z2_sym = p->inverted;
+        p->start_qf = p->cur_qf; p->start_qb = p->cur_qb; p->start_pitch = p->cur_pitch; p->start_vx = 0.0f;
         p->next_goal = (int32_t)goal;
         set_label(p->phase_label, p->support_front ? "laydown_front" : "laydown_back");
         return;
@@ -761,7 +761,7 @@ bool slab_planner_step(SlabAiPlanner* p, const SlabAiController* ctrl, const Sla
         const SlabPlannerGoal ag = (SlabPlannerGoal)p->armed_goal;
         const bool fl = use_front_lift(p, ag);
         if (tof_dist_m >= 0.0f) {
-            const float standoff = fl ? ((ag == SLAB_GOAL_VAULT_OBSTACLE) ? 0.683f : 0.72f)
+            const float standoff = fl ? ((ag == SLAB_GOAL_VAULT_OBSTACLE) ? 0.82f : 0.74f)
                                       : ((ag == SLAB_GOAL_VAULT_OBSTACLE) ? 1.88f : 1.86f);
             if (tof_dist_m <= standoff) {
                 vx_cmd = 0.0f;
@@ -870,17 +870,14 @@ bool slab_planner_step(SlabAiPlanner* p, const SlabAiController* ctrl, const Sla
         return at_target;
     }
 
-    // 4. In-place 4<->2 stand-up and wiggle-free lay-down (droop comp + smooth start-pose blend + encoder anchor)
-    if (p->state == SLAB_STATE_STANDUP || p->state == SLAB_STATE_LAYDOWN) {
+    // 4. In-place 4->2 stand-up and direct-equilibrium wiggle-free 2->4 lay-down
+    if (p->state == SLAB_STATE_STANDUP) {
         p->t++;
-        const bool is_up = (p->state == SLAB_STATE_STANDUP);
-        const float u = is_up ? fminf(1.0f, (float)p->t / (float)p->dur)
-                              : fmaxf(0.0f, 1.0f - (float)p->t / (float)p->dur);
-        const float u2 = is_up ? fminf(1.0f, u + 0.01f) : fmaxf(0.0f, u - 0.01f);
-        RefPose r = ref_standup(ctrl, u, p->support_front, p->inverted);
+        const float u = fminf(1.0f, (float)p->t / (float)p->dur);
+        const float u2 = fminf(1.0f, u + 0.01f);
+        const RefPose r = ref_standup(ctrl, u, p->support_front, p->inverted);
         const RefPose r2 = ref_standup(ctrl, u2, p->support_front, p->inverted);
-        const float pdot = (is_up || u > 0.0f) ? (wrap_anglef(r2.pitch - r.pitch) / (0.01f * (float)p->dur * SLAB_DT)) : 0.0f;
-        if (!is_up) r.bal = fmaxf(r.bal, 0.70f * quinticf(fminf(1.0f, u / 0.16f)));
+        const float pdot = wrap_anglef(r2.pitch - r.pitch) / (0.01f * (float)p->dur * SLAB_DT);
         const bool phys_front = (p->support_front != p->inverted);
         if (r.bal > 0.15f) {
             const float v_piv = (phys_front ? wf : wb) * ctrl->wheel_radius;
@@ -888,35 +885,78 @@ bool slab_planner_step(SlabAiPlanner* p, const SlabAiController* ctrl, const Sla
         }
         const float w_dc = quinticf(fminf(1.0f, u / 0.24f));
         const float droop_c = (p->support_front ? 0.10f : -0.10f) * w_dc;
-        const float k_dq = is_up ? 0.45f : 0.15f;
-        const float k_pos = is_up ? 1.8f : 0.8f;
-        const float ff_scale = is_up ? 0.85f : 0.50f;
-        const float dq_x = clampf(k_dq * p->pos_odom, -0.25f, 0.25f) * w_dc;
-        float qf_c = clampf(r.qf + (phys_front ? (droop_c + dq_x) : 0.0f), ctrl->min_leg_pos + 0.05f, ctrl->max_leg_pos - 0.05f);
-        float qb_c = clampf(r.qb + (phys_front ? 0.0f : (droop_c + dq_x)), ctrl->min_leg_pos + 0.05f, ctrl->max_leg_pos - 0.05f);
-        if (!is_up) {
-            // Smoothly blend from latched entry pose (zero step jump after arbitrary balance_arm_offset!)
-            const float w_in = quinticf(fminf(1.0f, (float)p->t / (0.30f * (float)p->dur)));
-            qf_c = (1.0f - w_in) * p->start_qf + w_in * qf_c;
-            qb_c = (1.0f - w_in) * p->start_qb + w_in * qb_c;
-        }
-        const float qdf_ff = ff_scale * clampf((qf_c - p->cur_qf) / SLAB_DT, -2.5f, 2.5f);
-        const float qdb_ff = ff_scale * clampf((qb_c - p->cur_qb) / SLAB_DT, -2.5f, 2.5f);
+        const float dq_x = clampf(0.45f * p->pos_odom, -0.25f, 0.25f) * w_dc;
+        const float qf_c = clampf(r.qf + (phys_front ? (droop_c + dq_x) : 0.0f), ctrl->min_leg_pos + 0.05f, ctrl->max_leg_pos - 0.05f);
+        const float qb_c = clampf(r.qb + (phys_front ? 0.0f : (droop_c + dq_x)), ctrl->min_leg_pos + 0.05f, ctrl->max_leg_pos - 0.05f);
+        const float qdf_ff = 0.85f * clampf((qf_c - p->cur_qf) / SLAB_DT, -2.5f, 2.5f);
+        const float qdb_ff = 0.85f * clampf((qb_c - p->cur_qb) / SLAB_DT, -2.5f, 2.5f);
         p->cur_qf = qf_c; p->cur_qb = qb_c; p->cur_pitch = r.pitch;
-        const float vx_hold = clampf(-k_pos * p->pos_odom, -0.70f, 0.70f) * r.bal;
-        if (is_up && p->t >= p->dur) {
+        const float vx_hold = clampf(-1.8f * p->pos_odom, -0.70f, 0.70f) * r.bal;
+        if (p->t >= p->dur) {
             p->state = SLAB_STATE_STEADY;
             set_label(p->phase_label, p->support_front ? "balance_front" : "balance_back");
-        } else if (!is_up && p->t >= p->dur + 35) {
+        }
+        const int8_t piv = (r.bal > 0.05f) ? (phys_front ? 1 : -1) : 0;
+        fill_cmd(out, r.pitch, pdot, qf_c, qb_c, vx_hold, 0.0f, r.bal, piv, p->z2_sym);
+        out->cmd_qdf = qdf_ff; out->cmd_qdb = qdb_ff;
+        return p->state == SLAB_STATE_STEADY;
+    }
+
+    if (p->state == SLAB_STATE_LAYDOWN) {
+        p->t++;
+        const bool phys_front = (p->support_front != p->inverted);
+        if (p->t == 1) {
+            // Latch actual pitch & wheel velocity for seamless braking and zero step jump from arm-shifted driving
+            float g_b[3];
+            projected_gravity_f(s->quat, g_b);
+            const float p_meas = atan2f(g_b[0], -g_b[2]);
+            p->start_pitch = wrap_anglef(p_meas - (p->inverted ? SLAB_PI : 0.0f));
+            p->start_vx = clampf((phys_front ? wf : wb) * ctrl->wheel_radius, -1.2f, 1.2f);
+        }
+        const float sgn = p->support_front ? 1.0f : -1.0f;
+        const float u_prog = fminf(1.0f, (float)p->t / (float)p->dur);
+        const float u_down = fmaxf(0.0f, (u_prog - 0.14f) / 0.86f);
+        const float u_rem = 1.0f - u_down;
+        const float s_down = quinticf(u_down);
+        const float p_can = (1.0f - s_down) * p->start_pitch;
+        const float u_d2 = fmaxf(0.0f, (fminf(1.0f, (float)(p->t + 2) / (float)p->dur) - 0.14f) / 0.86f);
+        const float p_next = (1.0f - quinticf(u_d2)) * p->start_pitch;
+        const float pdot = (p->t < p->dur) ? (wrap_anglef(p_next - p_can) / (2.0f * SLAB_DT)) : 0.0f;
+
+        // Upper leg moves directly from latched start -> +-pi/2 while support leg tracks exact CoM equilibrium
+        const float q_up_start = phys_front ? p->start_qb : p->start_qf;
+        const float q_sup_start = phys_front ? p->start_qf : p->start_qb;
+        const float q_up = (1.0f - s_down) * q_up_start + s_down * (sgn * SLAB_HALF_PI);
+        const float bal = quinticf(fminf(1.0f, u_rem / 0.28f));
+        const float q_eq = eq_support_leg(ctrl, p_can, q_up, p->support_front);
+        const float w_eq = quinticf(fminf(1.0f, u_rem / 0.52f));
+        const float w_in = quinticf(fminf(1.0f, u_prog / 0.16f));
+        if (bal > 0.15f && u_prog > 0.14f) {
+            const float v_piv = (phys_front ? wf : wb) * ctrl->wheel_radius;
+            p->pos_odom = clampf(p->pos_odom + v_piv * SLAB_DT, -1.5f, 1.5f);
+        }
+        const float dq_x = clampf(0.06f * p->pos_odom, -0.20f, 0.20f) * w_eq;
+        const float q_sup_eq = (1.0f - w_eq) * (-sgn * SLAB_HALF_PI) + w_eq * (q_eq + sgn * 0.10f + dq_x);
+        const float q_sup = clampf((1.0f - w_in) * q_sup_start + w_in * q_sup_eq,
+                                   ctrl->min_leg_pos + 0.05f, ctrl->max_leg_pos - 0.05f);
+        const float qf_c = phys_front ? q_sup : q_up;
+        const float qb_c = phys_front ? q_up : q_sup;
+        const float qdf_ff = 0.55f * clampf((qf_c - p->cur_qf) / SLAB_DT, -2.5f, 2.5f);
+        const float qdb_ff = 0.55f * clampf((qb_c - p->cur_qb) / SLAB_DT, -2.5f, 2.5f);
+        const float pitch = wrap_anglef(p->inverted ? (SLAB_PI + p_can) : p_can);
+        p->cur_qf = qf_c; p->cur_qb = qb_c; p->cur_pitch = pitch;
+        const float vx_brake = p->start_vx * (1.0f - quinticf(fminf(1.0f, u_prog / 0.24f)));
+        const float vx_hold = (u_prog > 0.14f) ? (clampf(-0.4f * p->pos_odom, -0.50f, 0.50f) * bal) : 0.0f;
+        if (p->t >= p->dur + 35) {
             const SlabPlannerGoal nxt = p->next_goal >= 0 ? (SlabPlannerGoal)p->next_goal : SLAB_GOAL_QUAD_TALL;
             p->goal = (int32_t)SLAB_GOAL_QUAD_TALL; p->state = SLAB_STATE_STEADY; p->pos_odom = 0.0f;
             if (nxt != SLAB_GOAL_QUAD_TALL) start_goal_from_quad(p, nxt);
             else set_label(p->phase_label, "quad_tall");
         }
-        const int8_t piv = (r.bal > 0.05f) ? (phys_front ? 1 : -1) : 0;
-        fill_cmd(out, r.pitch, pdot, qf_c, qb_c, vx_hold, 0.0f, r.bal, piv, p->z2_sym);
+        const int8_t piv = (bal > 0.05f) ? (phys_front ? 1 : -1) : 0;
+        fill_cmd(out, pitch, pdot, qf_c, qb_c, vx_brake + vx_hold, 0.0f, bal, piv, p->z2_sym);
         out->cmd_qdf = qdf_ff; out->cmd_qdb = qdb_ff;
-        return (p->state == SLAB_STATE_STEADY) && (is_up || p->next_goal < 0);
+        return (p->state == SLAB_STATE_STEADY) && (p->next_goal < 0);
     }
 
     // 5. Smooth single-wave 180-deg, 360-deg, or continuous multi-somersault (4x180 = 720 deg, zero mid-flip stops)
@@ -972,16 +1012,17 @@ bool slab_planner_step(SlabAiPlanner* p, const SlabAiController* ctrl, const Sla
                 const float dur0 = 270.0f;
                 const float u = fminf(1.0f, (float)p->t / dur0);
                 const float u2 = fminf(1.0f, u + 0.01f);
-                const float p_lift = fminf(is_vault ? 1.10f : 1.12f, 0.72f + (is_vault ? 1.1f : 1.0f) * h);
-                const float qf_lift = fminf(0.85f, 0.25f + (is_vault ? 1.8f : 1.5f) * h);
+                // Low-profile minimal-clearance lift (~28-33 deg pitch instead of sky-high wheelie)
+                const float p_lift = is_vault ? 0.60f : fminf(0.62f, 0.36f + 0.85f * h);
+                const float qf_lift = is_vault ? 0.05f : fminf(0.15f, -0.45f + 2.0f * h);
                 const RefPose r = ref_front_lift_s0(ctrl, u, p->inverted, p_lift, qf_lift, q_land);
                 const RefPose r2 = ref_front_lift_s0(ctrl, u2, p->inverted, p_lift, qf_lift, q_land);
                 const float pdot = wrap_anglef(r2.pitch - r.pitch) / (0.01f * dur0 * SLAB_DT);
                 const float qdf_ff = 0.80f * clampf((r.qf - p->cur_qf) / SLAB_DT, -3.5f, 3.5f);
                 const float qdb_ff = 0.80f * clampf((r.qb - p->cur_qb) / SLAB_DT, -3.5f, 3.5f);
                 const float vx_roll = is_vault
-                                          ? ((u > 0.14f && u < 0.90f) ? (0.68f * sinf(SLAB_PI * (u - 0.14f) / 0.76f)) : 0.0f)
-                                          : ((u > 0.16f && u < 0.90f) ? (0.48f * sinf(SLAB_PI * (u - 0.16f) / 0.74f)) : 0.0f);
+                                          ? ((u > 0.14f && u < 0.90f) ? (0.60f * sinf(SLAB_PI * (u - 0.14f) / 0.76f)) : 0.0f)
+                                          : ((u > 0.20f && u < 0.90f) ? (0.46f * sinf(SLAB_PI * (u - 0.20f) / 0.70f)) : 0.0f);
                 const int8_t piv = (r.bal > 0.05f) ? (p->inverted ? 1 : -1) : 0;
                 p->cur_qf = r.qf; p->cur_qb = r.qb; p->cur_pitch = r.pitch;
                 if ((float)p->t >= dur0) {
@@ -1040,7 +1081,7 @@ bool slab_planner_step(SlabAiPlanner* p, const SlabAiController* ctrl, const Sla
             }
             const float qf = p->inverted ? q_trail : q_lead;
             const float qb = p->inverted ? q_lead : q_trail;
-            const float vx_pull = (h <= 0.20f) ? 0.68f : fminf(0.92f, 0.68f + 3.8f * (h - 0.20f));
+            const float vx_pull = (fl && h > 0.20f) ? fminf(0.92f, 0.68f + 3.8f * (h - 0.20f)) : 0.68f;
             p->cur_qf = qf; p->cur_qb = qb; p->cur_pitch = p->inverted ? SLAB_PI : 0.0f;
             fill_cmd(out, p->cur_pitch, 0.0f, qf, qb, vx_pull, 0.0f, 0.0f, 0, p->z2_sym);
             if (p->t >= 220) {

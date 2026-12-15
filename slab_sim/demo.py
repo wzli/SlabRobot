@@ -121,10 +121,12 @@ def run_unified_c99_demo(
     c_ctrl.trim.enable_online_adapt = False
 
     terrain = TerrainConfig("demo_course", step_height=step_height, obstacle_width=obstacle_width,
-                            demo_obstacle_x=11.5, demo_step_x=17.5)
+                            demo_obstacle_x=10.5, demo_obstacle2_x=16.5, demo_obstacle2_height=0.22,
+                            demo_step_x=22.5, demo_step2_x=28.5, demo_step2_height=0.22)
     m, d = load_model(URDF_SPEC, terrain, use_torque_actuators=True)
     h = SimHandles.from_model(m)
-    obs_gid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "demo_obstacle")
+    obs_gids = [gid for name in ("demo_obstacle", "demo_obstacle_tall")
+                if (gid := mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, name)) >= 0]
     p0 = preset_pose(SlabMode.COMPACT, URDF_SPEC)
     _spawn_pose(m, d, h, p0.pitch, p0.q_f, p0.q_b, URDF_SPEC)
     lib.slab_planner_reset(ctypes.byref(c_plan), ctypes.byref(c_ctrl), int(SlabMode.COMPACT))
@@ -139,9 +141,11 @@ def run_unified_c99_demo(
         {"id": "7_bal_back", "label": "7. 4->2 STAND-UP (Back Wheels) + Balance", "goal": PlannerGoal.BALANCE_BACK, "vx": 0.0, "hold_s": 2.4},
         {"id": "8_laydown_back", "label": "8. SMOOTH 2->4 LANDING (Back -> All-Fours)", "goal": PlannerGoal.QUAD_TALL, "vx": 0.0, "hold_s": 1.0},
         {"id": "9_somersault_cont", "label": "9. SLOW CONTINUOUS 720-DEG SOMERSAULTS (4x180)", "goal": PlannerGoal.SOMERSAULT_CONT, "vx": 0.0, "hold_s": 0.6},
-        {"id": "10_vault_obstacle", "label": "10. UPRIGHT FRONT-LIFT 18cm OBSTACLE CLIMB (No Flip)", "goal": PlannerGoal.VAULT_OBSTACLE, "vx": 0.65, "hold_s": 0.8, "blind": True},
-        {"id": "11_climb_step", "label": "11. UPRIGHT FRONT-LIFT 18cm STEP CLIMB (No Flip)", "goal": PlannerGoal.CLIMB_STEP, "vx": 0.65, "hold_s": 1.2, "blind": True},
-        {"id": "12_compact_finish", "label": "12. UPPER PLATEAU -> FOLD TO COMPACT SLAB", "goal": PlannerGoal.COMPACT, "vx": 0.0, "hold_s": 1.8},
+        {"id": "10_front_lift_obs", "label": "10. LOW FRONT-LIFT 18cm OBSTACLE (No Flip)", "goal": PlannerGoal.VAULT_OBSTACLE, "vx": 0.65, "hold_s": 0.8, "blind": True, "h": step_height},
+        {"id": "11_somersault_obs", "label": "11. SOMERSAULT VAULT 22cm TALL OBSTACLE", "goal": PlannerGoal.VAULT_OBSTACLE, "vx": 0.65, "hold_s": 0.8, "blind": True, "h": 0.22},
+        {"id": "12_front_lift_step", "label": "12. LOW FRONT-LIFT 18cm STEP PLATFORM (No Flip)", "goal": PlannerGoal.CLIMB_STEP, "vx": 0.65, "hold_s": 0.8, "blind": True, "h": step_height},
+        {"id": "13_somersault_step", "label": "13. SOMERSAULT CLIMB +22cm TALL STEP (40cm Top)", "goal": PlannerGoal.CLIMB_STEP, "vx": 0.65, "hold_s": 1.2, "blind": True, "h": 0.22},
+        {"id": "14_compact_finish", "label": "14. 40cm UPPER PLATEAU -> FOLD TO COMPACT SLAB", "goal": PlannerGoal.COMPACT, "vx": 0.0, "hold_s": 1.8},
     ]
 
     rec = None if live_viewer else VideoRecorder(m, width=640, height=384, fps=30, azimuth=102, elevation=-16, distance=2.25, lookat_z=0.35)
@@ -160,12 +164,12 @@ def run_unified_c99_demo(
     captured: set[int] = set()
 
     try:
-        while total_steps < 12000 and m_idx < len(mission):
+        while total_steps < 16000 and m_idx < len(mission):
             t_wall = time.perf_counter()
             cur_m = mission[m_idx]
             if not m_started:
                 c_plan.balance_arm_offset = float(cur_m.get("arm_off", 0.0))
-                lib.slab_planner_set_goal(ctypes.byref(c_plan), int(cur_m["goal"]), float(step_height), bool(cur_m.get("blind", False)))
+                lib.slab_planner_set_goal(ctypes.byref(c_plan), int(cur_m["goal"]), float(cur_m.get("h", step_height)), bool(cur_m.get("blind", False)))
                 m_started, m_hold, m_elapsed = True, 0, 0
                 phase_air = phase_sc = phase_nw = phase_obs_c = 0
                 phase_pkf = phase_obs_pkf = phase_max_tw = phase_max_wv = phase_max_tl = 0.0
@@ -198,7 +202,10 @@ def run_unified_c99_demo(
                 mujoco.mj_step(m, d)
 
             fc, bc, sc, nw, pkf = inspect_contacts(m, d, h.fw_ids, h.bw_ids)
-            oc, opkf = _obstacle_peak_force(m, d, obs_gid)
+            oc, opkf = 0, 0.0
+            for og in obs_gids:
+                oci, opi = _obstacle_peak_force(m, d, og)
+                oc += oci; opkf = max(opkf, opi)
             if not (fc or bc) and total_steps > 5:
                 total_air += 1; phase_air += 1
             total_sc += sc; total_nw += nw; overall_pkf = max(overall_pkf, pkf)
@@ -275,7 +282,7 @@ def run_unified_c99_demo(
         "peak_impact_force_N": round(overall_pkf, 1), "mean_c99_step_us": round(1e6 * c_time_sum / max(1, total_steps), 2),
         "final_x": round(float(d.xpos[h.body_id, 0]), 3), "final_z": round(float(d.xpos[h.body_id, 2]), 3),
         "final_axles_z": [round(fa_z, 3), round(ba_z, 3)],
-        "on_upper_step_plateau": (fa_z > step_height + 0.04 and ba_z > step_height + 0.04),
+        "on_upper_step_plateau": (fa_z > step_height + terrain.demo_step2_height + 0.04 and ba_z > step_height + terrain.demo_step2_height + 0.04),
         "mp4_path": str(mp4_path) if mp4_path else None, "phases": phase_metrics,
     }
     (out / "demo_report.json").write_text(json.dumps(report, indent=2))

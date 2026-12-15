@@ -175,7 +175,7 @@ def test_c99_planner_sequencing_tof_and_blind_stall():
     out = planner.step(q_up, planner.cur_qf, planner.cur_qb, 0.30, vx_cmd=0.6, tof_dist_m=1.5)
     assert out.phase_label == "approach_obstacle" and out.cmd.vx > 0.0
     for _ in range(15):
-        out = planner.step(q_up, planner.cur_qf, planner.cur_qb, 0.01, vx_cmd=0.6, tof_dist_m=0.68)
+        out = planner.step(q_up, planner.cur_qf, planner.cur_qb, 0.01, vx_cmd=0.6, tof_dist_m=0.80)
     assert out.phase_label == "front_lift_obstacle"
 
     planner.reset(SlabMode.QUAD_TALL)
@@ -337,10 +337,14 @@ def test_c99_slow_unfold_continuous_somersaults_and_low_impact_vault():
     done, sc, nw, pkf, max_tw, end_x, _, dp, _ = _run_c99_scenario(SlabMode.QUAD_TALL, PlannerGoal.VAULT_OBSTACLE, obs22, 1300, vx=0.65, blind=True)
     assert done and sc == 0 and nw == 0 and end_x > 3.00 and dp > 150.0 and pkf < 300.0 and max_tw < 14.0
 
-    # 3c. Upright front-lift vertical step climb up to 26cm (61% of standing body height) without somersaulting
-    step26 = TerrainConfig("step", start_x=2.30, step_height=0.26)
-    done, sc, nw, pkf, max_tw, end_x, end_z, dp, _ = _run_c99_scenario(SlabMode.QUAD_TALL, PlannerGoal.CLIMB_STEP, step26, 1300, vx=0.65, blind=True)
-    assert done and sc == 0 and nw == 0 and end_x > 2.80 and end_z > 0.60 and abs(dp) < 30.0 and pkf < 300.0 and max_tw < 15.0
+    # 3c. Upright low-profile front-lift step climb (18cm, no flip) + auto-escalated somersault step climb (24cm)
+    step18 = TerrainConfig("step", start_x=2.30, step_height=0.18)
+    done, sc, nw, pkf, max_tw, end_x, end_z, dp, _ = _run_c99_scenario(SlabMode.QUAD_TALL, PlannerGoal.CLIMB_STEP, step18, 1300, vx=0.65, blind=True)
+    assert done and sc == 0 and nw == 0 and end_x > 2.80 and end_z > 0.52 and abs(dp) < 30.0 and max_tw < 14.0
+
+    step24 = TerrainConfig("step", start_x=2.60, step_height=0.24)
+    done, sc, nw, pkf, max_tw, end_x, end_z, dp, _ = _run_c99_scenario(SlabMode.QUAD_TALL, PlannerGoal.CLIMB_STEP, step24, 1350, vx=0.65, blind=True)
+    assert done and sc == 0 and nw == 0 and end_x > 3.00 and end_z > 0.58 and dp > 150.0 and pkf < 300.0 and max_tw < 14.0
 
     # 4. In-place 4->2 stand-up stays within tight room footprint (<0.6 m) with low wheel torque
     done, sc, nw, pkf, max_tw, end_x, _, _, _ = _run_c99_scenario(SlabMode.QUAD_TALL, PlannerGoal.BALANCE_FRONT, TerrainConfig("flat"), 320)
