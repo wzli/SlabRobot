@@ -68,20 +68,27 @@ In `firmware/esp32_app/main/main.c` (`libslab/CMakeLists.txt` compiles `slab_ai_
 ## Verified Simulation Performance (Real Self-Collision Enabled)
 
 ### 1. Unified 12-Phase Continuous 100% C99 Showcase (`eval_results/demo/`)
-Driven end-to-end by `slab_planner_step()` + `slab_ai_step()` in `libslab.so` with realistic ODrive back-EMF torque-speed derating (**19.3 µs/tick**, **79.35 s**, **12/12 phases**, **1.5% airborne**, **`0` self-collisions**, ending folded flat in `COMPACT` atop the 18 cm plateau at `x = +20.77 m`, `axles_z = [0.262, 0.262] m`):
-- **Phases 1–3**: Symmetric `COMPACT (-pi, -pi)` 4-wheel drive → slow counterweight unfold to `QUAD_TALL` in place (`3 cm` drift, `7.6 Nm` peak wheel torque, `119.2 N` peak force) → rock-solid `QUAD_LOW` wide-stance drive (`0.1°` pitch err, `41.0 N` peak force, `0.14 mm` height ptp).
-- **Phases 4–8**: In-place 4→2 front stand-up + **60 N push** (`+0.27 m` net travel, `8.2 Nm`, `69.0 N`) → upright 2-wheel driving + arm shift (`0.6°` pitch err, `3.9 Nm`) → soft 2→4 landing (`+0.33 m`) → in-place 4→2 back stand-up (`-0.28 m`, `6.7 Nm`, `62.2 N`) → soft 2→4 landing (`-0.21 m`, `8.1 Nm`, `self = 0`, `nw = 0`).
+Driven end-to-end by `slab_planner_step()` + `slab_ai_step()` in `libslab.so` with realistic ODrive back-EMF torque-speed derating (**21.1 µs/tick**, **84.4 s**, **12/12 phases**, **1.36% airborne**, **`0` self-collisions**, **overall peak impact force `224.2 N`** — 1.3× body weight, ending folded flat in `COMPACT` atop the 18 cm plateau at `x = +20.55 m`, `axles_z = [0.262, 0.262] m`):
+- **Phases 1–3**: Symmetric `COMPACT (-pi, -pi)` 4-wheel drive → smooth strictly-monotone level-height unfold to `QUAD_TALL` (zero premature lift/pause, `0.0%` airborne, `6.9 Nm` peak wheel torque, `69.9 N` peak force) → rock-solid `QUAD_LOW` wide-stance drive (`0.1°` pitch err, `41.2 N` peak force, `0.14 mm` height ptp).
+- **Phases 4–8**: In-place 4→2 front stand-up + **60 N push** (`+0.27 m` net travel, `8.2 Nm`, `69.0 N`) → upright 2-wheel driving + arm shift (`0.6°` pitch err, `3.9 Nm`) → wiggle-free 2→4 landing (`+0.23 m`, `9.6 Nm`, `115.0 N`) → in-place 4→2 back stand-up (`-0.28 m`, `6.7 Nm`, `62.2 N`) → wiggle-free 2→4 landing (`-0.26 m`, `8.8 Nm`, `65.4 N`, `self = 0`, `nw = 0`).
 - **Phase 9**: Continuous zero-pause **+720.0°** somersaults (4×180° single-wave flips, `self = 0`, `nw = 0`, `138.4 N` peak force, `11.2 Nm` peak wheel torque).
-- **Phase 10**: Graceful ToF **18 cm × 15 cm obstacle vault + 2-wheel trailing-leg hurdle** (`+180.0°`, `self = 0`, `nw = 0`, `154.5 N` peak obstacle contact force, `13.3 Nm` peak wheel torque).
-- **Phase 11**: Graceful ToF **18 cm vertical step climb** from inverted start (`+180.0°`, `self = 0`, `nw = 0`, `11.0 Nm` peak wheel torque, `z = 0.61 m`).
+- **Phase 10**: Upright non-somersault **Front-Lift 18 cm × 15 cm obstacle climb + 2-wheel hurdle** (`dPitch = 0.0°`, `self = 0`, `nw = 0`, `224.2 N` peak obstacle contact force, compact `0.68 m` ToF standoff).
+- **Phase 11**: Upright non-somersault **Front-Lift 18 cm vertical step climb** (`dPitch = 0.0°`, `self = 0`, `nw = 0`, `178.9 N` peak force, `9.3 Nm` peak wheel torque, `z = 0.61 m`).
 - **Phase 12**: Collision-free fold back into symmetric `COMPACT (-pi, -pi)` atop the upper plateau (`self = 0`, `nw = 0`, `151.6 N` peak force).
 
-### 2. C99 Sim-to-Real Online Self-Tuning Proof (`eval_results/demo/`)
+### 2. Height-Capability Benchmark: Upright Front-Lift vs. Auto-Escalated Somersault (`URDF_SPEC`, ToF-Driven, `self = 0, nw = 0`)
+
+| Feature | Upright Front-Lift (No Flip) | Auto-Escalated Somersault |
+| --- | --- | --- |
+| **Box Obstacle (15 cm wide)** | up to **18 cm** ToF (`20 cm` static) — `0.68 m` standoff, `168–224 N` | up to **22 cm** ToF (`24 cm` static, auto `> 18.5 cm`) — `1.88 m` standoff, `194 N` |
+| **Vertical Step Platform** | up to **26 cm** (**61%** of body height, **3.15×** wheel radius!) — `0.72 m` standoff, `147–179 N` | up to **24 cm** — `1.86 m` standoff, `164–225 N` |
+
+### 3. C99 Sim-to-Real Online Self-Tuning Proof (`eval_results/demo/`)
 `REAL_HW_SPEC` + `+35%` mass (~25 kg) + CoM shift (`+3.5 / -1.5 cm`) + `+4.0°` IMU pitch bias + `μ = 0.50` + `75%` torque + `10 ms` CAN latency + `35 N` push:
 - **Adapt OFF**: `0.281 m/s` steady-state drift (`pitch_trim = 0.00°`).
 - **Adapt ON (C99)**: **`0.063 m/s`** steady-state drift (**4.5× reduction**), converging smoothly to `pitch_trim = +2.19°` through the external push.
 
-### 3. 7-Scenario Quantitative Benchmark (`eval_results/`)
+### 4. 7-Scenario Quantitative Benchmark (`eval_results/`)
 
 | Scenario | Survival | Pitch Err | Max Roll | Airborne | Self / Non-Wheel | Notes |
 | --- | --- | --- | --- | --- | --- | --- |

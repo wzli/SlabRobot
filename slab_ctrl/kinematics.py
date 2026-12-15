@@ -190,38 +190,20 @@ def fold_to_compact_reference(phase: float, spec: RobotSpec = URDF_SPEC, inverte
 
 
 def unfold_from_compact_reference(phase: float, spec: RobotSpec = URDF_SPEC, inverted_start: bool = False) -> ReferencePose:
-    """Slow, low-torque counterweight unfold COMPACT (-pi, -pi) -> QUAD_TALL (-pi/2, +pi/2).
+    """Continuous strictly-monotone level-height unfold COMPACT (-pi, -pi) -> QUAD_TALL (-pi/2, +pi/2).
 
-    Sweeps back_leg over the top first so total CoM crosses directly above front_axle before opening,
-    eliminating high-torque wheelies and forward lurching. Mirrors C99 `ref_unfold_cw()`.
+    Sweeps back_leg overhead in one C^2 curve, then mirrors front_leg symmetrically once back_leg passes -0.10 rad
+    so the chassis rises smoothly with zero premature lift or mid-unfold pause. Mirrors C99 `ref_unfold_cw()`.
     """
     u = float(np.clip(phase, 0.0, 1.0))
     q_min = spec.min_leg_pos
-    u_lift, u_sweep = 75.0 / 370.0, 210.0 / 370.0
-    q_mid, q_land, p_lift, bal_max = -0.60, 0.35, 0.20, 0.55
-    if u <= u_lift:
-        r = quintic(u / u_lift)
-        q_trail = (1.0 - r) * q_min + r * q_mid
-        p_can = p_lift * r
-        q_eq_lift = equilibrium_support_leg_angle(p_lift, q_mid, support="front", spec=spec)
-        q_sup = (1.0 - r) * q_min + r * q_eq_lift
-        bal = bal_max * r
-    elif u <= u_sweep:
-        r = quintic((u - u_lift) / (u_sweep - u_lift))
-        q_trail = (1.0 - r) * q_mid + r * q_land
-        p_can = p_lift * (1.0 - r)
-        q_sup = equilibrium_support_leg_angle(p_can, q_trail, support="front", spec=spec)
-        bal = bal_max * (1.0 - quintic(max(0.0, (r - 0.72) / 0.28)))
-    else:
-        r = quintic((u - u_sweep) / (1.0 - u_sweep))
-        q_eq_land = equilibrium_support_leg_angle(0.0, q_land, support="front", spec=spec)
-        q_sup = (1.0 - r) * q_eq_land + r * (-math.pi / 2)
-        rb = quintic(min(1.0, r / 0.80))
-        q_trail = (1.0 - rb) * q_land + rb * (math.pi / 2)
-        p_can, bal = 0.0, 0.0
+    s_b = quintic(min(1.0, u / 0.95) ** 0.78)
+    q_trail = (1.0 - s_b) * q_min + s_b * (math.pi / 2)
+    q_start = -0.10
+    q_sup = q_min if q_trail <= q_start else q_min + (math.pi / 2) * ((q_trail - q_start) / (math.pi / 2 - q_start))
     if not inverted_start:
-        return ReferencePose(wrap_angle(p_can), q_sup, q_trail, balance_mode=bal)
-    return ReferencePose(wrap_angle(math.pi + p_can), q_trail, q_sup, balance_mode=bal)
+        return ReferencePose(0.0, q_sup, q_trail, balance_mode=0.0)
+    return ReferencePose(wrap_angle(math.pi), q_trail, q_sup, balance_mode=0.0)
 
 
 def standup_reference(

@@ -131,7 +131,7 @@ def run_unified_c99_demo(
 
     mission = [
         {"id": "1_compact_drive", "label": "1. COMPACT SLAB MODE (4-Wheel Drive)", "goal": PlannerGoal.COMPACT, "vx": 0.55, "hold_s": 1.8},
-        {"id": "2_unfold_tall", "label": "2. SLOW COUNTERWEIGHT UNFOLD -> 4-Wheel All-Fours", "goal": PlannerGoal.QUAD_TALL, "vx": 0.0, "hold_s": 1.2},
+        {"id": "2_unfold_tall", "label": "2. SMOOTH MONOTONE UNFOLD -> 4-Wheel All-Fours", "goal": PlannerGoal.QUAD_TALL, "vx": 0.0, "hold_s": 1.2},
         {"id": "3_quad_low_drive", "label": "3. 4-Wheel Low / Wide Drive -> All-Fours Hub", "goal": PlannerGoal.QUAD_LOW, "vx": 0.55, "hold_s": 1.8},
         {"id": "4_bal_front_push", "label": "4. 4->2 STAND-UP (Front) + 60N Push Recovery", "goal": PlannerGoal.BALANCE_FRONT, "vx": 0.0, "hold_s": 3.2, "push_at": 1.6, "push_f": 60.0},
         {"id": "5_bal_front_drive", "label": "5. 2-WHEEL UPRIGHT DRIVING + Arm Pose Shift", "goal": PlannerGoal.BALANCE_FRONT, "vx": 0.45, "hold_s": 2.0, "arm_off": -0.55},
@@ -139,8 +139,8 @@ def run_unified_c99_demo(
         {"id": "7_bal_back", "label": "7. 4->2 STAND-UP (Back Wheels) + Balance", "goal": PlannerGoal.BALANCE_BACK, "vx": 0.0, "hold_s": 2.4},
         {"id": "8_laydown_back", "label": "8. SMOOTH 2->4 LANDING (Back -> All-Fours)", "goal": PlannerGoal.QUAD_TALL, "vx": 0.0, "hold_s": 1.0},
         {"id": "9_somersault_cont", "label": "9. SLOW CONTINUOUS 720-DEG SOMERSAULTS (4x180)", "goal": PlannerGoal.SOMERSAULT_CONT, "vx": 0.0, "hold_s": 0.6},
-        {"id": "10_vault_obstacle", "label": "10. GRACEFUL ToF 18cm OBSTACLE VAULT + HURDLE", "goal": PlannerGoal.VAULT_OBSTACLE, "vx": 0.65, "hold_s": 0.8, "blind": True},
-        {"id": "11_climb_step", "label": "11. GRACEFUL ToF 18cm VERTICAL STEP CLIMB", "goal": PlannerGoal.CLIMB_STEP, "vx": 0.65, "hold_s": 1.2, "blind": True},
+        {"id": "10_vault_obstacle", "label": "10. UPRIGHT FRONT-LIFT 18cm OBSTACLE CLIMB (No Flip)", "goal": PlannerGoal.VAULT_OBSTACLE, "vx": 0.65, "hold_s": 0.8, "blind": True},
+        {"id": "11_climb_step", "label": "11. UPRIGHT FRONT-LIFT 18cm STEP CLIMB (No Flip)", "goal": PlannerGoal.CLIMB_STEP, "vx": 0.65, "hold_s": 1.2, "blind": True},
         {"id": "12_compact_finish", "label": "12. UPPER PLATEAU -> FOLD TO COMPACT SLAB", "goal": PlannerGoal.COMPACT, "vx": 0.0, "hold_s": 1.8},
     ]
 
@@ -165,7 +165,7 @@ def run_unified_c99_demo(
             cur_m = mission[m_idx]
             if not m_started:
                 c_plan.balance_arm_offset = float(cur_m.get("arm_off", 0.0))
-                lib.slab_planner_set_goal(ctypes.byref(c_plan), int(cur_m["goal"]), 0.16, bool(cur_m.get("blind", False)))
+                lib.slab_planner_set_goal(ctypes.byref(c_plan), int(cur_m["goal"]), float(step_height), bool(cur_m.get("blind", False)))
                 m_started, m_hold, m_elapsed = True, 0, 0
                 phase_air = phase_sc = phase_nw = phase_obs_c = 0
                 phase_pkf = phase_obs_pkf = phase_max_tw = phase_max_wv = phase_max_tl = 0.0
@@ -217,8 +217,8 @@ def run_unified_c99_demo(
                 g = cur_m["goal"]
                 if m_idx not in captured and (
                     (g == PlannerGoal.SOMERSAULT_CONT and abs(unwrapped_pitch - phase_p0) > 1.35)
-                    or (g == PlannerGoal.VAULT_OBSTACLE and label == "vault_obstacle_hurdle")
-                    or (g == PlannerGoal.CLIMB_STEP and label == "climb_step_pullup")
+                    or (g == PlannerGoal.VAULT_OBSTACLE and label in ("front_lift_obs_hurdle", "vault_obstacle_hurdle"))
+                    or (g == PlannerGoal.CLIMB_STEP and label in ("front_lift_step_pull", "climb_step_pullup"))
                     or (g not in (PlannerGoal.SOMERSAULT_CONT, PlannerGoal.VAULT_OBSTACLE, PlannerGoal.CLIMB_STEP) and done and m_hold >= int(cur_m["hold_s"] * 50))
                 ):
                     storyboard.append(rec.frames[-1].copy()); captured.add(m_idx)

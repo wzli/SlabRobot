@@ -49,13 +49,12 @@ $$s(x) = 10x^3 - 15x^4 + 6x^5, \qquad x = \operatorname{clip}(x, 0, 1)$$
 Pitch rate feedforward $\dot{p}_{\text{cmd}}$ is computed by finite difference across $\Delta u = 0.01$:
 $$\dot{p}_{\text{cmd}} = \frac{\operatorname{wrap}(p(u + 0.01) - p(u))}{0.01 \cdot \text{dur} \cdot \Delta t}$$
 
-### 3.1 Slow Counterweight Unfold (`ref_unfold_cw`, `COMPACT -> QUAD_TALL`, `3.7 s`)
-- **Physical bottleneck**: At `COMPACT (-pi, -pi)`, $c_x - x_{\text{fa}} = +0.147\text{ m}$ and $z_c = 0.0825\text{ m}$, giving $dx / z_c = 1.78 > \mu = 0.85$. Trying to wheelie onto the front wheels while `back_leg` is still at `-pi` violates Coulomb friction, spinning out the front wheels and launching the robot forward.
-- **Solution (3 stages, `dur = 370` ticks)**:
-  1. **Counterweight sweep (`u <= 75/370`, `0.75 s`)**: simultaneously sweep `back_leg` over the top (`-pi -> -0.60 rad`) so the total CoM crosses above the front axle, gently tilt `p_can: 0 -> +0.20 rad`, open `front_leg` toward `eq_support_leg(+0.20, -0.60)`, and ramp partial balance `bal: 0 -> 0.55`.
-  2. **Rear leg placement (`75/370 < u <= 210/370`, `1.35 s`)**: calmly lower `back_leg` (`-0.60 -> +0.35 rad`) behind the body while `front_leg` tracks `eq_support_leg(p_can, q_trail)`, pitching back to `p_can = 0` and tapering `bal -> 0` over the final 28% of the stage.
-  3. **Grounded 4-wheel rise (`u > 210/370`, `1.60 s`)**: with all four wheels planted (`bal = 0`), rise symmetrically to `QUAD_TALL (-pi/2, +pi/2)` with `back_leg` slightly leading (`r / 0.80`) so the nose never dips.
-- **Result**: unfolds in place (`~3 cm` drift), `7.6 Nm` peak wheel torque, `119 N` peak force, `0` self-collisions.
+### 3.1 Smooth Monotone Level-Height Unfold (`ref_unfold_cw`, `COMPACT -> QUAD_TALL`, `3.5 s`)
+- **Physical bottleneck**: At `COMPACT (-pi, -pi)`, $c_x - x_{\text{fa}} = +0.147\text{ m}$ and $z_c = 0.0825\text{ m}$, giving $dx / z_c = 1.78 > \mu = 0.85$. Trying to wheelie onto the front wheels while `back_leg` is still at `-pi` violates Coulomb friction, spinning out the front wheels and launching the robot forward. Earlier 3-stage partial-balance unfolds also introduced an initial jerk and a brief mid-unfold drop/pause where `q_sup` retracted as `p_lift` tapered back to `0`.
+- **Solution (single strictly-monotone $C^2$ sweep, `dur = 350` ticks)**:
+  1. **Uninterrupted overhead sweep**: `back_leg` sweeps smoothly in one continuous curve from $-\pi \to +\pi/2$ via $s_b = \text{quintic}(\min(1, u / 0.95)^{0.78})$ (peak rate `~3.4 rad/s`, zero stop or inflection).
+  2. **Symmetric level-height mirror**: `front_leg` stays calmly parked at $-\pi$ while `back_leg` clears overhead, then mirrors `back_leg` strictly monotonically once `q_trail > -0.10 rad` ($q_{\text{sup}} = -\pi + \frac{\pi}{2}\frac{q_{\text{trail}} + 0.10}{\pi/2 + 0.10}$), keeping both wheels at equal vertical height ($\sin q_f \approx -\sin q_b$) so the chassis rises straight up to `QUAD_TALL (-pi/2, +pi/2)` with **zero premature lift or drop** (`z_drop = 1 mm`).
+- **Result**: unfolds right in place (`-0.27 m`), `0.0%` airborne, `6.9 Nm` peak wheel torque, `69.9 N` peak ground force (0.4× body weight), `0` self-collisions; exact $\mathbb{Z}_2$ symmetry upright & inverted and works identically on `REAL_HW_SPEC`.
 
 ### 3.2 Balanced Fold (`ref_fold`, `QUAD_TALL -> COMPACT`, `4.2 s`)
 Run in reverse (`u: 1 -> 0`, `dur = 420` ticks):
@@ -63,13 +62,14 @@ Run in reverse (`u: 1 -> 0`, `dur = 420` ticks):
 2. Sweep `back_leg` over the top (`+pi/2 -> -pi`) while `front_leg` continuously tracks `eq_support_leg(1.18, q_trail)` (zero self-collision).
 3. Fold `front_leg` underneath (`q_eq -> -pi`) while pitching smoothly back to `0` and tapering `bal -> 0`.
 
-### 3.3 In-Place 4↔2 Stand-Up & Lay-Down (`ref_standup`, `2.6 s`)
+### 3.3 In-Place 4↔2 Stand-Up & Wiggle-Free Lay-Down (`ref_standup`, `2.6 s`)
 - `u: 0 -> 1` for stand-up (`dur = 260`); `u: 1 -> 0` for lay-down (`dur = 260 + 35` settle ticks, with smooth balance taper `bal = max(r.bal, 0.70 * quintic(min(1, u / 0.16)))`).
 - Ramps body pitch $0 \to \pm 1.30\text{ rad}$ ($\pm 74.5^\circ$), delays trailing-leg tuck until `u > 0.16` (capped at $\pm 1.98\text{ rad}$ for zero self-collision), and blends `q_sup` over `u: 0 -> 0.24` into `eq_support_leg(p_can, q_trail)`.
-- **Why it stays in place (`~0.25–0.33 m` instead of `2.5–3.7 m`)**:
+- **Why it stays in place (`~0.23–0.28 m` instead of `2.5–3.7 m`) and never oscillates on lay-down**:
   1. **Gravity-droop compensation (`±0.10 rad`)**: offsets static leg PD droop under 17.4 kg load so the grounded wheel stays directly under the CoM.
-  2. **Clamped leg velocity feedforward (`cmd_qdf/qdb`, `0.85 * leg_kd * qd_ref`, clamped to `±2.5 rad/s`)**: eliminates the `-leg_kd * qd` dynamic tracking lag that previously left the wheel behind the CoM during lift.
-  3. **Wheel-encoder position anchor (`p->pos_odom`)**: integrates support-wheel velocity `v_piv * dt` during `STANDUP`, `LAYDOWN`, and stationary `BALANCE` (`|vx_cmd| < 0.05`) and applies gentle CoM leg trim (`dq_x = clip(0.45 * pos_odom, ±0.25)`) plus velocity return (`vx_hold = clip(-1.8 * pos_odom, ±0.70)`), keeping stand-up, 60 N push recovery, and lay-down within a tight spot (`6.7–8.2 Nm` wheel torque).
+  2. **Clamped leg velocity feedforward (`cmd_qdf/qdb`, `0.85 * leg_kd * qd_ref` on stand-up, `0.50` on lay-down, clamped to `±2.5 rad/s`)**: eliminates the `-leg_kd * qd` dynamic tracking lag that previously left the wheel behind the CoM.
+  3. **Wheel-encoder position anchor (`p->pos_odom`)**: integrates support-wheel velocity `v_piv * dt` during `STANDUP`, `LAYDOWN`, and stationary `BALANCE` (`|vx_cmd| < 0.05`) and applies gentle CoM leg trim (`k_dq = 0.45` stand-up / `0.15` lay-down, clamped `±0.25 rad`) plus velocity return (`k_pos = 1.8` stand-up / `0.8` lay-down, clamped `±0.70 m/s`), keeping stand-up, 60 N push recovery, and lay-down within a tight spot (`6.7–9.6 Nm` wheel torque).
+  4. **Latched lay-down entry blend (`start_qf`, `start_qb`)**: when entering `SLAB_STATE_LAYDOWN`, the planner latches `(cur_qf, cur_qb)` and quintically blends into the canonical lay-down curve over the first 30% of `dur`. This eliminates step jumps in the upper arm when transitioning straight out of `balance_arm_offset != 0` driving (cutting front lay-down peak wheel torque from `18.0 Nm -> 9.6 Nm` and landing force from `173 N -> 115 N` with zero 3 Hz pitch oscillation).
 
 ### 3.4 Single-Wave Continuous Somersault (`ref_somersault_smooth`, `3.8 s` per 180°)
 Executes a truly continuous, non-jumping 180° flip (`pitch: 0 -> +pi`, pivoting on the leading wheel) with **zero mid-flip stops or arm whips**:
@@ -84,19 +84,29 @@ Executes a truly continuous, non-jumping 180° flip (`pitch: 0 -> +pi`, pivoting
 - **Continuous multi-somersault (`SLAB_GOAL_SOMERSAULT_CONT`)**: chains 4×180° (`720°`) with a `12`-tick (`0.12 s`) fluid rolling handoff (`vx = 0.25 m/s`) between flips and a `60`-tick smooth stop after the 4th flip.
 - *(Obstacle vault and vertical step climb retain `ref_somersault_ex` with custom `q_mid` / `q_land` geometry tailored to clearing barriers and step edges.)*
 
-### 3.5 Wide-Reach Obstacle Vault + 2-Wheel Hurdle (`SLAB_STATE_VAULT`)
-Eliminates trailing-wheel barrier ramming via two stages:
-1. **Stage 0 (`vault_obstacle_flip`, `3.6 s`, ToF standoff `1.88 m`)**: executes `ref_somersault_ex` with `q_mid = +0.10`, `q_land = -0.50`, `vx = 0.0`. The pivot wheel stays behind the barrier while the leading wheel arcs high over the barrier and lands cleanly past its far edge.
-2. **Stage 1 (`vault_obstacle_hurdle`, `2.4 s`, `ref_vault_hurdle`)**:
-   - Uses a bell-curve lean onto the far leading wheel: $\text{bell}(u) = \sin(\pi u)^{1.3}$, $p_{\text{can}} = 1.05\,\text{bell}(u)$, $\text{bal} = \min(1, 1.8\,\text{bell}(u))$.
-   - Lifts and tucks the trailing leg over the barrier (`q_trail: +pi/2 -> +1.95 -> +pi/2` over `u in (0.14, 0.86)`).
-   - **Delayed forward roll (`u > 0.15`)**: holds `vx = 0` for the first 15% while pitching up *in place* so the trailing wheel lifts off the floor **before** rolling forward (`vx = 0.88 * sin(pi * (u - 0.15) / 0.85)`). Peak obstacle contact force drops from `1145 N` to **`137 N`**.
+### 3.5 Height-Adaptive Obstacle & Step Climbing: Upright Front-Lift vs. Somersault Escalation (`SLAB_STATE_VAULT` / `SLAB_STATE_CLIMB`)
+Rather than somersaulting over modest barriers or platforms, `use_front_lift()` selects an **upright non-somersault front-lift climb** whenever the target height fits inside its verified clearance envelope, and automatically escalates taller obstacles/steps to the wide-reach **somersault climb**:
 
-### 3.6 Vertical Step Climb (`SLAB_STATE_CLIMB`)
-1. **Stage 0 (`climb_step_flip`, `3.4 s`, ToF standoff `1.86 m`)**: `ref_somersault_ex` with `q_mid = -0.45`, `vx = 0.0`, and height-adapted landing angle:
-   $$q_{\text{land}} = -\arcsin\!\left(\operatorname{clip}\!\left(\frac{l - h_{\text{step}} - 0.05}{l},\; 0.25,\; 0.90\right)\right)$$
-2. **Stage 1 (`climb_step_pullup`, `2.2 s`)**: smoothly opens leading leg to `-pi/2` while tucking (`+pi/2 -> 0.90`) and re-extending (`0.90 -> +pi/2`) the trailing leg over the step lip at `vx = 0.68 m/s`.
-3. **Stage 2 (`climb_step_plateau`, `0.8 s`)**: quintic deceleration to rest on the upper plateau (`peakF = 167 N`).
+1. **Upright Front-Lift Stage 0 (`ref_front_lift_s0`, `2.7 s`)**:
+   - Uses a compact ToF standoff (`0.683 m` for box obstacles, `0.72 m` for vertical steps) — less than half the space required by a somersault.
+   - Executes a smooth back-wheelie bell curve $p_{\text{can}} = -p_{\text{lift}}\sin(\pi u)^{1.25}$ with droop-compensated back-wheel equilibrium (`q_eq - 0.10 rad`) and `0.80` leg velocity feedforward, lifting the front wheels high above the feature (`q_f: -pi/2 -> qf_lift -> q_land`) while rolling smoothly forward (`vx = 0.68` obstacle / `0.48` step) to place the front wheels cleanly past the barrier or onto the upper plateau — **without ever flipping upside down** (`dPitch = 0°`).
+2. **Stage 1 (Trailing Wheel Clearance)**:
+   - **Box obstacles (`front_lift_obs_hurdle`, `2.4 s`, `ref_vault_hurdle`)**: shifts smoothly onto the far front wheels ($p_{\text{can}} = p_{\text{hurdle}}\sin(\pi u)^{1.3}$, `p_hurdle = min(1.24, 1.00 + 0.85 * h)`), tucks the back leg (`+pi/2 -> +1.98 -> +pi/2`), and rolls smoothly forward (`vx = 0.90 * sin(...)`) so the back wheels step over the barrier (`obsF = 224 N`, `self = 0`, `nw = 0`).
+   - **Vertical steps (`front_lift_step_pull`, `2.2 s` + `0.8 s` plateau stop)**: opens the front leg to `-pi/2` while tucking (`+pi/2 -> 0.90`) and re-extending (`0.90 -> +pi/2`) the back leg over the step lip at height-scaled pull-up speed (`0.68 m/s` up to `20 cm`, ramping to `0.92 m/s` for `22–26 cm`; `peakF = 147–179 N`, `tw = 9.3–14.1 Nm`).
+3. **Automatic Somersault Escalation (`step_height > 0.185 m` obstacles / `> 0.265 m` steps)**:
+   - Launches from wider ToF standoff (`1.88 m` obstacle / `1.86 m` step) using `ref_somersault_ex` (`3.6 s` / `3.4 s`) to arc the leading wheel over taller barriers, followed by `ref_vault_hurdle` (`p_hurdle = 1.05`) or grounded step pull-up.
+
+#### Verified Maximum Climbable Height Benchmark (`URDF_SPEC`, $r_w = 8.25\text{ cm}$, $l_{\text{leg}} = 34.7\text{ cm}$, $z_{\text{body}} = 42.9\text{ cm}$)
+All entries verified in MuJoCo with ODrive back-EMF torque-speed derating, live ToF approach, and strict **`self = 0, non_wheel = 0`**:
+
+| Feature Type | Method | Max Verified Height | % of Standing Height | Ratio to Wheel Radius | ToF Standoff | Peak Wheel Torque / Force |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Box Obstacle (15 cm wide)** | **Upright Front-Lift (No Flip)** | **18 cm** *(20 cm static)* | 42% | 2.2× | `0.68 m` | `17.6 Nm` / `168–224 N` |
+| **Box Obstacle (15 cm wide)** | **Somersault Vault (Auto > 18.5 cm)** | **22 cm** *(24 cm static)* | 51% | 2.7× | `1.88 m` | `11.7 Nm` / `194 N` |
+| **Vertical Step Platform** | **Upright Front-Lift (No Flip)** | **26 cm** | **61%** | **3.15×** | `0.72 m` | `9.2–14.1 Nm` / `147–179 N` |
+| **Vertical Step Platform** | **Somersault Step Climb** | **24 cm** | 56% | 2.9× | `1.86 m` | `11.0 Nm` / `164–225 N` |
+
+*(Works identically from inverted starts via exact $\mathbb{Z}_2$ symmetry.)*
 
 ---
 

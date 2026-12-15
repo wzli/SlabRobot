@@ -79,6 +79,7 @@ class CSlabAiPlanner(ctypes.Structure):
         ("step_height", ctypes.c_float),
         ("balance_pitch_offset", ctypes.c_float), ("balance_arm_offset", ctypes.c_float),
         ("pos_odom", ctypes.c_float),
+        ("start_qf", ctypes.c_float), ("start_qb", ctypes.c_float),
         ("phase_label", ctypes.c_char * 32),
     ]
 

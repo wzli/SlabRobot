@@ -127,6 +127,7 @@ typedef struct {
     float balance_pitch_offset;
     float balance_arm_offset;
     float pos_odom;           // wheel-encoder anchor displacement for in-place 4<->2 transitions (m)
+    float start_qf, start_qb; // latched starting leg angles for smooth laydown entry (zero step jump)
     char phase_label[32];
 } SlabAiPlanner;
 
