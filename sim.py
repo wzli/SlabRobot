@@ -48,8 +48,8 @@ class Simulation:
         try:
             self.keyboard = inputs.devices.keyboards[0]
             self.keyboard.read()
-        except PermissionError:
-            print("No keyboard permission.")
+        except (PermissionError, IndexError):
+            print("No keyboard found or no keyboard permission.")
             self.keyboard = None
         try:
             self.gamepad = inputs.devices.gamepads[0]

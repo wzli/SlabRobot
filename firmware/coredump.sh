@@ -1,4 +1,4 @@
-#/bin/bash
+#!/bin/bash
 docker_image=espressif/idf:release-v4.3
 app=esp32_app
 core_file=build/$(date +%s).core
