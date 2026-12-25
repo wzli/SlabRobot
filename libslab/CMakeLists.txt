@@ -5,6 +5,7 @@ project(slab)
 add_library(${CMAKE_PROJECT_NAME} SHARED src/slab.c src/py_lib.c)
 target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC include)
 target_compile_options(${CMAKE_PROJECT_NAME} PRIVATE -fPIC -Wall -Wextra -Wpedantic -Wshadow)
+target_link_libraries(${CMAKE_PROJECT_NAME} m)
 
 file(GLOB headers include/*.h)
 add_custom_command(

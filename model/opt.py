@@ -97,8 +97,7 @@ print("Calculations take a while...")
 euler_lagrange.simplify()
 sol = sp.solvers.solve(euler_lagrange, ddq)
 
-for e in sol:
-    e.simplify()
+sol = {k: v.simplify() for k, v in sol.items()}
 
 print(sol)
 """

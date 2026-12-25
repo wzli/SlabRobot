@@ -1,7 +1,15 @@
 #pragma once
 #include <assert.h>
 #include <stdint.h>
+#include <string.h>
 #include <math.h>
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+#ifndef M_PI_2
+#define M_PI_2 1.57079632679489661923
+#endif
 
 // generic functions
 
@@ -15,22 +23,16 @@
 #define CLAMP(X, LO, HI) ((X) < (LO) ? (LO) : (X) > (HI) ? (HI) : (X))
 #define LOW_PASS_FILTER(Y, X, ALPHA) ((Y) += ((X) - (Y)) * (ALPHA))
 
-#define XOR_SWAP_CASE(X, Y, W)                        \
-    case (W) / 8:                                     \
-        *(uint##W##_t*) &(X) ^= *(uint##W##_t*) &(Y); \
-        *(uint##W##_t*) &(Y) ^= *(uint##W##_t*) &(X); \
-        *(uint##W##_t*) &(X) ^= *(uint##W##_t*) &(Y); \
-        break
-
-#define XOR_SWAP(X, Y)                              \
-    switch (sizeof(X) * (sizeof(X) == sizeof(Y))) { \
-        XOR_SWAP_CASE(X, Y, 8);                     \
-        XOR_SWAP_CASE(X, Y, 16);                    \
-        XOR_SWAP_CASE(X, Y, 32);                    \
-        XOR_SWAP_CASE(X, Y, 64);                    \
-        default:                                    \
-            assert(0);                              \
-    }
+#define XOR_SWAP(X, Y)                                        \
+    do {                                                      \
+        assert(sizeof(X) == sizeof(Y));                       \
+        if ((const void*) &(X) != (const void*) &(Y)) {       \
+            uint8_t xor_swap_tmp_[sizeof(X)];                 \
+            memcpy(xor_swap_tmp_, &(X), sizeof(X));           \
+            memmove(&(X), &(Y), sizeof(X));                   \
+            memcpy(&(Y), xor_swap_tmp_, sizeof(X));           \
+        }                                                     \
+    } while (0)
 
 // vector functions
 

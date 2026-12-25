@@ -56,12 +56,17 @@ class GamepadUdp:
 
     def run(self):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        buf_len = libslabfunc.GamepadMsg__serialize()
+        libslabfunc.GamepadMsg__serialize.argtypes = [
+            ctypes.POINTER(libslab_py.GamepadMsg),
+            ctypes.c_void_p,
+        ]
+        libslabfunc.GamepadMsg__serialize.restype = ctypes.c_int
+        buf_len = ctypes.sizeof(libslab_py.GamepadMsg)
         buf = (ctypes.c_char * buf_len)()
         while True:
             gamepad_msg = self.update_inputs()
-            libslabfunc.GamepadMsg__serialize(ctypes.byref(gamepad_msg), buf)
-            sock.sendto(buf, self.endpoint)
+            n = libslabfunc.GamepadMsg__serialize(ctypes.byref(gamepad_msg), buf)
+            sock.sendto(buf[:n], self.endpoint)
             time.sleep(0.005)
 
 

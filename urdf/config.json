@@ -4,6 +4,6 @@
     "outputFormat": "urdf",
 
     "onshape_api": "https://cad.onshape.com",
-    "onshape_access_key": "07oKoLHzCxsMQASbNgeQt1zm",
-    "onshape_secret_key": "e5SsJFWiF95xX0mrQ6yKKchD7msXI4aLJNiNjohgoT1ZXTEI"
+    "onshape_access_key": "YOUR_ONSHAPE_ACCESS_KEY",
+    "onshape_secret_key": "YOUR_ONSHAPE_SECRET_KEY"
 }

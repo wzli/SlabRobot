@@ -1,4 +1,4 @@
-#/bin/bash
+#!/bin/bash
 docker_image=espressif/idf:release-v4.3
 app=esp32_app
 SCRIPT_DIR=$(dirname $(readlink -f $0))

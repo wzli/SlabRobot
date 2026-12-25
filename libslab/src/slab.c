@@ -1,13 +1,13 @@
 #include "math_utils.h"
 #include "slab.h"
 
-static void axis_remap(Vector3F* out, const Vector3F* in, const int8_t* remap) {
+static void axis_remap(float out[3], const float in[3], const int8_t remap[3]) {
     for (int i = 0; i < 3; ++i) {
         int axis = remap[i] & 3;
         assert(axis < 3);
-        ((float*) out)[i] = ((float*) in)[axis];
+        out[i] = in[axis];
         if (remap[i] & AXIS_REMAP_NEG_FLAG) {
-            ((float*) out)[i] *= -1;
+            out[i] *= -1;
         }
     }
 }
@@ -63,11 +63,25 @@ static void slab_balance_controller_update(Slab* slab) {
 
 static void slab_state_update(Slab* slab) {
     // remap axis such that [x -> right, y -> forward, z -> up]
+    float imu_vec[3] = {
+            slab->imu.orientation.qx,
+            slab->imu.orientation.qy,
+            slab->imu.orientation.qz,
+    };
+    float remapped[3];
+    axis_remap(remapped, imu_vec, slab->config.imu_axis_remap);
     slab->state.orientation.qw = slab->imu.orientation.qw;
-    axis_remap((Vector3F*) &slab->state.orientation.qx, (Vector3F*) &slab->imu.orientation.qx,
-            slab->config.imu_axis_remap);
+    slab->state.orientation.qx = remapped[0];
+    slab->state.orientation.qy = remapped[1];
+    slab->state.orientation.qz = remapped[2];
     // calculate roll
-    slab->state.body_incline = quat_to_roll((float*) &slab->state.orientation);
+    float q[4] = {
+            slab->state.orientation.qw,
+            slab->state.orientation.qx,
+            slab->state.orientation.qy,
+            slab->state.orientation.qz,
+    };
+    slab->state.body_incline = quat_to_roll(q);
     // calculate ground contacts from verticies
     const float L = slab->config.body_length / 2;
     const float l = slab->config.leg_length;
@@ -81,8 +95,14 @@ static void slab_state_update(Slab* slab) {
     };
     // convert verticies to global frame
     for (int i = 0; i < 4; ++i) {
-        QUAT_TRANSFORM((float*) &slab->state.verticies[i], (float*) &slab->state.orientation,
-                (float*) &verticies_local[i]);
+        float v_in[3] = {
+                verticies_local[i].x,
+                verticies_local[i].y,
+                verticies_local[i].z,
+        };
+        float v_out[3];
+        QUAT_TRANSFORM(v_out, q, v_in);
+        slab->state.verticies[i] = (Vector3F){v_out[0], v_out[1], v_out[2]};
     }
     // find ground level
     float ground_z = slab->state.verticies[0].z;
@@ -134,9 +154,15 @@ void slab_gamepad_input_update(Slab* slab, const GamepadMsg* gamepad) {
     enum { X, Y, RX, RY };
     // parse stick to [lx, ly, rx, ry] normalized to 1
     float sticks[4] = {0};
+    const int8_t raw_sticks[4] = {
+            gamepad->left_stick.x,
+            gamepad->left_stick.y,
+            gamepad->right_stick.x,
+            gamepad->right_stick.y,
+    };
     for (int i = 0; i < 4; ++i) {
-        if (ABS((&gamepad->left_stick.x)[i]) >= slab->config.joystick_threshold) {
-            sticks[i] = -((&gamepad->left_stick.x)[i] + 0.5f) / 127.5f;
+        if (ABS(raw_sticks[i]) >= slab->config.joystick_threshold) {
+            sticks[i] = -(raw_sticks[i] + 0.5f) / 127.5f;
         }
     }
     // parse buttons to axis vector
@@ -149,6 +175,7 @@ void slab_gamepad_input_update(Slab* slab, const GamepadMsg* gamepad) {
             (bool) (gamepad->buttons & GAMEPAD_BUTTON_TRIANGLE) -
                     (bool) (gamepad->buttons & GAMEPAD_BUTTON_CROSS)};
     // normalize button axis and scale by trigger
+    const uint8_t triggers[2] = {gamepad->left_trigger, gamepad->right_trigger};
     for (int i = 0; i < 2; ++i) {
         float* axis = buttons + (2 * i);
         if (axis[X] != 0 && axis[Y] != 0) {
@@ -156,7 +183,7 @@ void slab_gamepad_input_update(Slab* slab, const GamepadMsg* gamepad) {
             axis[X] *= inv_norm;
             axis[Y] *= inv_norm;
         }
-        float trigger = (&gamepad->left_trigger)[i] / 255.0f;
+        float trigger = triggers[i] / 255.0f;
         axis[X] *= trigger;
         axis[Y] *= trigger;
     }

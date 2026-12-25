@@ -46,6 +46,7 @@ class SerialJson:
         self.latest_time = 0
         self.start_time = time.monotonic()
         self.timestamps = {}
+        self.data_lock = threading.Lock()
         self.plot_scales = {}
         self.plot_lines = {}
         # create TK window
@@ -129,9 +130,10 @@ class SerialJson:
                 try:
                     # update latest data if parse is sucessful
                     data = json.loads(line_string)
-                    self.latest_data.update(data)
-                    self.latest_time = time.monotonic()
-                    self.timestamps.update({key: self.latest_time for key in data})
+                    with self.data_lock:
+                        self.latest_data.update(data)
+                        self.latest_time = time.monotonic()
+                        self.timestamps.update({key: self.latest_time for key in data})
                 except:
                     # otherwise pass through to console
                     print(line_string, end="")
@@ -165,11 +167,13 @@ class SerialJson:
 
     def sample_update(self):
         self.root.after(self.sample_interval, self.sample_update)
+        with self.data_lock:
+            latest_data = dict(self.latest_data)
         # update plot samples
         for key, scale in self.plot_scales.items():
             if key in self.plot_lines:
                 # scope down node containing data
-                sample = self.latest_data
+                sample = latest_data
                 for x in key.split("/"):
                     try:
                         x = int(x)
@@ -186,14 +190,24 @@ class SerialJson:
                     sample += float(self.tree.set(key, 2))
                 except:
                     pass
-                self.plot_lines[key][1].append(sample)
+                buf = self.plot_lines[key][1]
+                buf.append(sample)
+                max_len = len(self.x_range)
+                if len(buf) > max_len:
+                    del buf[: len(buf) - max_len]
 
     def tk_tree_update(self):
         # loop update every 0.5s
         self.root.after(500, self.tk_tree_update)
-        for key, value in self.latest_data.items():
+        with self.data_lock:
+            items = list(self.latest_data.items())
+            timestamps = dict(self.timestamps)
+            latest_time = self.latest_time
+            # invalidate old timestamps
+            self.latest_time = time.monotonic()
+        for key, value in items:
             # only update on new timestamp
-            if self.timestamps[key] != self.latest_time:
+            if timestamps[key] != latest_time:
                 continue
             # insert toplevel item if not already
             try:
@@ -203,9 +217,7 @@ class SerialJson:
             # update item recursively
             json_tree_update(self.tree, key, value)
             # set timestape of update in data field
-            self.tree.set(key, 0, round(self.latest_time - self.start_time, 6))
-        # invalidate old timestamps
-        self.latest_time = time.monotonic()
+            self.tree.set(key, 0, round(latest_time - self.start_time, 6))
 
 
 parser = argparse.ArgumentParser(

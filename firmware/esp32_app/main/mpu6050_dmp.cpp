@@ -5,6 +5,7 @@
 #define MPU6050_INCLUDE_DMP_MOTIONAPPS20  // same definitions Should work with
                                           // V6.12
 #include "MPU6050.h"
+#include <string.h>
 
 #define delay(ms) vTaskDelay(ms / portTICK_PERIOD_MS);
 
@@ -317,7 +318,7 @@ extern "C" {
 
 #include "msg_defs.h"
 
-MPU6050* imu_create(int z_accel_offset) {
+MPU6050* imu_create(void) {
     auto mpu = new MPU6050();
     if (!mpu) {
         return 0;
@@ -337,32 +338,41 @@ bool imu_read(MPU6050* imu, ImuMsg* imu_msg) {
     if (!imu || !imu_msg) {
         return false;
     }
+    // check for FIFO overflow or misalignment
+    uint8_t int_status = imu->getIntStatus();
+    uint16_t fifo_count = imu->getFIFOCount();
+    if ((int_status & 0x10) || fifo_count >= 1024 || (fifo_count % sizeof(DmpPacket)) != 0) {
+        imu->resetFIFO();
+        return false;
+    }
     // check number of packets in FIFO
-    int packet_count = imu->getFIFOCount() / sizeof(DmpPacket);
+    int packet_count = fifo_count / sizeof(DmpPacket);
     if (!packet_count) {
         return false;
     }
-    // fetch most recent packet
+    // fetch most recent packet into separate buffer to avoid strict-aliasing UB
+    uint8_t raw_packet[sizeof(DmpPacket)];
     for (int i = 0; i < packet_count; ++i) {
-        imu->getFIFOBytes((uint8_t*) imu_msg, sizeof(DmpPacket));
+        imu->getFIFOBytes(raw_packet, sizeof(DmpPacket));
     }
     // change from big endian to little endian format
-    swap_packet_endian((uint8_t*) imu_msg);
-    // convert to float message (in reverse order for inplace conversion)
-    const DmpPacket* dmp_packet = (const DmpPacket*) imu_msg;
+    swap_packet_endian(raw_packet);
+    DmpPacket dmp_packet;
+    memcpy(&dmp_packet, raw_packet, sizeof(dmp_packet));
+    // convert to float message
     // full +-8192 range is +-2000deg/s, scale to (rad/s)
-    imu_msg->angular_velocity.z = (float) dmp_packet->gz * 100 * M_PI / (18 << 14);
-    imu_msg->angular_velocity.y = (float) dmp_packet->gy * 100 * M_PI / (18 << 14);
-    imu_msg->angular_velocity.x = (float) dmp_packet->gx * 100 * M_PI / (18 << 14);
+    imu_msg->angular_velocity.z = (float) dmp_packet.gz * 100 * M_PI / (18 << 14);
+    imu_msg->angular_velocity.y = (float) dmp_packet.gy * 100 * M_PI / (18 << 14);
+    imu_msg->angular_velocity.x = (float) dmp_packet.gx * 100 * M_PI / (18 << 14);
     // full +-8192 range is +-2g, scale to (g)
-    imu_msg->linear_acceleration.z = (float) dmp_packet->az / (1 << 14);
-    imu_msg->linear_acceleration.y = (float) dmp_packet->ay / (1 << 14);
-    imu_msg->linear_acceleration.x = (float) dmp_packet->ax / (1 << 14);
+    imu_msg->linear_acceleration.z = (float) dmp_packet.az / (1 << 14);
+    imu_msg->linear_acceleration.y = (float) dmp_packet.ay / (1 << 14);
+    imu_msg->linear_acceleration.x = (float) dmp_packet.ax / (1 << 14);
     // normalize full range to +-1
-    imu_msg->orientation.qz = (float) dmp_packet->qz / (1 << 30);
-    imu_msg->orientation.qy = (float) dmp_packet->qy / (1 << 30);
-    imu_msg->orientation.qx = (float) dmp_packet->qx / (1 << 30);
-    imu_msg->orientation.qw = (float) dmp_packet->qw / (1 << 30);
+    imu_msg->orientation.qz = (float) dmp_packet.qz / (1 << 30);
+    imu_msg->orientation.qy = (float) dmp_packet.qy / (1 << 30);
+    imu_msg->orientation.qx = (float) dmp_packet.qx / (1 << 30);
+    imu_msg->orientation.qw = (float) dmp_packet.qw / (1 << 30);
 
     return packet_count;
 }

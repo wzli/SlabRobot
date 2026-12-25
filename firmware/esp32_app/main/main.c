@@ -161,6 +161,10 @@ typedef struct {
     TimerHandle_t homing_timer;
     QueueHandle_t status_in_queue;
     QueueHandle_t status_out_queue;
+    QueueHandle_t http_status_in_queue;
+    QueueHandle_t http_status_out_queue;
+    portMUX_TYPE status_mux;
+    bool homing_timeout_pending;
     Imu* imu;
     AppStatus status;
 } App;
@@ -171,7 +175,7 @@ typedef struct {
 #define RTOS_ERROR_CHECK(ERR) ESP_ERROR_CHECK((ERR) -pdPASS)
 
 #define CAN_ERROR_CHECK(APP, ERR) \
-    (app)->status.error.flags.can_error |= ESP_ERROR_CHECK_WITHOUT_ABORT(ERR)
+    (APP)->status.error.flags.can_error |= ESP_ERROR_CHECK_WITHOUT_ABORT(ERR)
 
 static int error_counter_update(ErrorCounter* counter, int error_count) {
     counter->total += error_count;
@@ -233,10 +237,13 @@ static int print_heap_info(char* buf, const char* name, uint32_t capabilities) {
             heap_info.free_blocks, heap_info.total_blocks);
 }
 
-static esp_err_t parse_request_param(httpd_req_t* req, const char* param_name, char* param) {
+static esp_err_t parse_request_param(
+        httpd_req_t* req, const char* param_name, char* param, size_t param_size) {
     size_t buf_len = httpd_req_get_url_query_len(req) + 1;
-    if (buf_len < 2 || (httpd_req_get_url_query_str(req, param, buf_len) != ESP_OK) ||
-            (httpd_query_key_value(param, param_name, param, 32) != ESP_OK)) {
+    char query[CONFIG_HTTPD_MAX_URI_LEN + 1];
+    if (buf_len < 2 || buf_len > sizeof(query) ||
+            (httpd_req_get_url_query_str(req, query, buf_len) != ESP_OK) ||
+            (httpd_query_key_value(query, param_name, param, param_size) != ESP_OK)) {
         return ESP_FAIL;
     }
     return ESP_OK;
@@ -245,7 +252,7 @@ static esp_err_t parse_request_param(httpd_req_t* req, const char* param_name, c
 //------------------------------------------------------------------------------
 // input and feedback functions
 
-extern Imu* imu_create();
+extern Imu* imu_create(void);
 extern bool imu_read(Imu* imu, ImuMsg* imu_msg);
 
 static void ps3_gamepad_led_update(AppError app_error) {
@@ -294,17 +301,10 @@ static void motors_homing_complete_callback(
 
 static void motors_homing_timeout_callback(TimerHandle_t timer) {
     App* app = (App*) pvTimerGetTimerID(timer);
-    for (int i = 0; i < 2; ++i) {
-        // assume that homing is complete if there are no errors after a timeout
-        // this is required because homing complete callback won't trigger if motors start homed
-        const ODriveStatus* odrive = &app->status.motors[i].status;
-        if (app->status.error.code & (1 << i) && odrive->axis_state == ODRIVE_AXIS_STATE_IDLE &&
-                !(odrive->axis_error & ~ODRIVE_AXIS_ERROR_MIN_ENDSTOP_PRESSED) &&
-                !odrive->motor_error && !odrive->encoder_error) {
-            motors_homing_complete_callback(
-                    i, ODRIVE_AXIS_STATE_IDLE, ODRIVE_AXIS_STATE_HOMING, app);
-        }
-    }
+    // defer homing timeout handling to control_loop so app->status stays single-writer
+    portENTER_CRITICAL(&app->status_mux);
+    app->homing_timeout_pending = true;
+    portEXIT_CRITICAL(&app->status_mux);
 }
 
 static void motors_input_update(App* app) {
@@ -354,9 +354,10 @@ static void motors_input_update(App* app) {
 }
 
 static esp_err_t motors_feedback_update(App* app) {
-    ODriveAxis* odrives = &app->status.motors->odrive;
-    // clear updates flags
+    ODriveAxis odrives[N_MOTORS];
+    // copy current state (preserving callbacks) and clear updates flags
     for (int i = 0; i < N_MOTORS; ++i) {
+        odrives[i] = app->status.motors[i].odrive;
         odrives[i].updates = (ODriveUpdates){0};
     }
     // fetch updates
@@ -390,6 +391,7 @@ static esp_err_t motors_feedback_update(App* app) {
             app->status.slab.motors[i].estimate.velocity =
                     2 * M_PI * odrives[i].encoder_estimates.velocity / MOTOR_GEAR_RATIOS[i];
         }
+        app->status.motors[i].odrive = odrives[i];
     }
     return rx_error;
 }
@@ -448,19 +450,22 @@ static void led_heartbeat_callback(TimerHandle_t timer) {
 
 static void ps3_gamepad_callback(void* pvParameters, ps3_t ps3_state, ps3_event_t ps3_event) {
     App* app = (App*) pvParameters;
-    // parse gamepad message
-    GamepadMsg* gamepad = &app->status.gamepad;
-    memcpy(&gamepad->buttons, &ps3_state.button, 2);
-    gamepad->left_stick.x = ps3_state.analog.stick.lx;
-    gamepad->left_stick.y = ps3_state.analog.stick.ly;
-    gamepad->right_stick.x = ps3_state.analog.stick.rx;
-    gamepad->right_stick.y = ps3_state.analog.stick.ry;
-    gamepad->left_trigger = ps3_state.analog.button.l2;
-    gamepad->right_trigger = ps3_state.analog.button.r2;
-    // update timestamp
-    app->status.gamepad_tick = xTaskGetTickCount();
+    // parse gamepad message into a local snapshot before publishing
+    GamepadMsg gamepad = {0};
+    memcpy(&gamepad.buttons, &ps3_state.button, 2);
+    gamepad.left_stick.x = ps3_state.analog.stick.lx;
+    gamepad.left_stick.y = ps3_state.analog.stick.ly;
+    gamepad.right_stick.x = ps3_state.analog.stick.rx;
+    gamepad.right_stick.y = ps3_state.analog.stick.ry;
+    gamepad.left_trigger = ps3_state.analog.button.l2;
+    gamepad.right_trigger = ps3_state.analog.button.r2;
     // flip balance trigger
-    gamepad->buttons ^= GAMEPAD_BUTTON_L1;
+    gamepad.buttons ^= GAMEPAD_BUTTON_L1;
+    TickType_t now = xTaskGetTickCount();
+    portENTER_CRITICAL(&app->status_mux);
+    app->status.gamepad = gamepad;
+    app->status.gamepad_tick = now;
+    portEXIT_CRITICAL(&app->status_mux);
 }
 
 static void control_loop(void* pvParameters) {
@@ -482,6 +487,29 @@ static void control_loop(void* pvParameters) {
         // fetch motor updates
         CAN_ERROR_CHECK(app, motors_error_request(tick));
         CAN_ERROR_CHECK(app, motors_feedback_update(app));
+        // process deferred homing timeout check on the control task
+        bool homing_timeout = false;
+        portENTER_CRITICAL(&app->status_mux);
+        if (app->homing_timeout_pending) {
+            app->homing_timeout_pending = false;
+            homing_timeout = true;
+        }
+        portEXIT_CRITICAL(&app->status_mux);
+        if (homing_timeout) {
+            for (int i = 0; i < 2; ++i) {
+                // assume that homing is complete if there are no errors after a timeout
+                // this is required because homing complete callback won't trigger if motors start
+                // homed
+                const ODriveStatus* odrive = &app->status.motors[i].status;
+                if (app->status.error.code & (1 << i) &&
+                        odrive->axis_state == ODRIVE_AXIS_STATE_IDLE &&
+                        !(odrive->axis_error & ~ODRIVE_AXIS_ERROR_MIN_ENDSTOP_PRESSED) &&
+                        !odrive->motor_error && !odrive->encoder_error) {
+                    motors_homing_complete_callback(
+                            i, ODRIVE_AXIS_STATE_IDLE, ODRIVE_AXIS_STATE_HOMING, app);
+                }
+            }
+        }
         // fetch imu updates
         app->status.error.flags.imu_comms_timeout =
                 error_counter_update(&app->status.imu_comms_missed,
@@ -493,27 +521,35 @@ static void control_loop(void* pvParameters) {
         }
         // check for received gamepad message on UDP port
         if (recv(sock, rx_buf, sizeof(rx_buf), 0) == 8) {
-            GamepadMsg_deserialize(&app->status.gamepad, rx_buf);
-            // update timestamp
-            app->status.gamepad_tick = xTaskGetTickCount();
+            GamepadMsg udp_gamepad = {0};
+            GamepadMsg_deserialize(&udp_gamepad, rx_buf);
             // flip balance trigger
-            app->status.gamepad.buttons ^= GAMEPAD_BUTTON_L1;
+            udp_gamepad.buttons ^= GAMEPAD_BUTTON_L1;
+            TickType_t now = xTaskGetTickCount();
+            portENTER_CRITICAL(&app->status_mux);
+            app->status.gamepad = udp_gamepad;
+            app->status.gamepad_tick = now;
+            portEXIT_CRITICAL(&app->status_mux);
         }
-        // detect gamepad communication timeout
-        app->status.error.flags.gamepad_comms_timeout =
-                tick > app->status.gamepad_tick + GAMEPAD_COMMS_TIMEOUT_TICKS;
+        // detect gamepad communication timeout and snapshot gamepad state
+        portENTER_CRITICAL(&app->status_mux);
+        bool gamepad_timeout =
+                (int32_t) (tick - app->status.gamepad_tick) > GAMEPAD_COMMS_TIMEOUT_TICKS;
         // reset gamepad input on timeout
-        if (app->status.error.flags.gamepad_comms_timeout) {
+        if (gamepad_timeout) {
             app->status.gamepad = (GamepadMsg){0};
         }
+        GamepadMsg gamepad = app->status.gamepad;
+        portEXIT_CRITICAL(&app->status_mux);
+        app->status.error.flags.gamepad_comms_timeout = gamepad_timeout;
         // else if gamepad is connected
-        else {
+        if (!gamepad_timeout) {
             // press select button to trigger estop
-            if (app->status.gamepad.buttons & GAMEPAD_BUTTON_SELECT) {
+            if (gamepad.buttons & GAMEPAD_BUTTON_SELECT) {
                 app->status.error.flags.estop = true;
             }
             // press start button to clear errors and trigger homing if not already homed
-            if (app->status.gamepad.buttons & GAMEPAD_BUTTON_START) {
+            if (gamepad.buttons & GAMEPAD_BUTTON_START) {
                 app->status.error.flags.estop = false;
                 motors_clear_errors(app);
                 motors_homing_request(app);
@@ -537,20 +573,31 @@ static void control_loop(void* pvParameters) {
         // run control logic only when error-free
         else {
             app->status.slab.timestamp = (double) tick / configTICK_RATE_HZ;
-            slab_gamepad_input_update(&app->status.slab, &app->status.gamepad);
+            slab_gamepad_input_update(&app->status.slab, &gamepad);
             slab_update(&app->status.slab);
             motors_input_update(app);
         }
         app->status.timestamp = (double) tick / configTICK_RATE_HZ;
-        // append status to queue
-        AppStatus* status;
-        if (pdTRUE == xQueueReceive(app->status_in_queue, &status, 0)) {
+        // append status to telemetry and HTTP queues
+        AppStatus* telemetry_status = NULL;
+        AppStatus* http_status = NULL;
+        bool need_telemetry = pdTRUE == xQueueReceive(app->status_in_queue, &telemetry_status, 0);
+        bool need_http = pdTRUE == xQueueReceive(app->http_status_in_queue, &http_status, 0);
+        if (need_telemetry || need_http) {
             // update can status
-            ESP_ERROR_CHECK(twai_get_status_info((twai_status_info_t*) &app->status.can));
-            // copy current status to queue
-            *status = app->status;
-            RTOS_ERROR_CHECK(xQueueSendToBack(app->status_out_queue, &status, 0));
-        };
+            twai_status_info_t can_info = {0};
+            ESP_ERROR_CHECK(twai_get_status_info(&can_info));
+            memcpy(&app->status.can, &can_info, sizeof(app->status.can));
+            // copy current status to each requesting queue
+            if (need_telemetry) {
+                *telemetry_status = app->status;
+                RTOS_ERROR_CHECK(xQueueSendToBack(app->status_out_queue, &telemetry_status, 0));
+            }
+            if (need_http) {
+                *http_status = app->status;
+                RTOS_ERROR_CHECK(xQueueSendToBack(app->http_status_out_queue, &http_status, 0));
+            }
+        }
     }
 }
 
@@ -613,11 +660,18 @@ static esp_err_t config_request_handler(httpd_req_t* req) {
     char text_buf[1024];
     float* param = (float*) req->user_ctx;
     if (param) {
-        if (ESP_OK != parse_request_param(req, "val", text_buf)) {
+        if (ESP_OK != parse_request_param(req, "val", text_buf, 32)) {
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "URI param 'val' required");
             return ESP_FAIL;
         }
-        *param = strtof(text_buf, NULL);
+        char* end = NULL;
+        float val = strtof(text_buf, &end);
+        if (end == text_buf || *end != '\0' || !isfinite(val)) {
+            httpd_resp_send_err(
+                    req, HTTPD_400_BAD_REQUEST, "URI param 'val' must be a finite number");
+            return ESP_FAIL;
+        }
+        *param = val;
     }
     int len = SlabConfig_to_json(slab_config, text_buf);
     assert(len < sizeof(text_buf));
@@ -630,8 +684,20 @@ static esp_err_t status_request_handler(httpd_req_t* req) {
     App* app = (App*) req->user_ctx;
     static AppStatus status_buf;
     static AppStatus* status = &status_buf;
-    RTOS_ERROR_CHECK(xQueueSendToBack(app->status_in_queue, &status, 0));
-    RTOS_ERROR_CHECK(xQueueReceive(app->status_out_queue, &status, TELEMETRY_TASK_INTERVAL_TICKS));
+    static bool request_pending = false;
+    if (!request_pending) {
+        if (pdTRUE != xQueueSendToBack(app->http_status_in_queue, &status, 0)) {
+            httpd_resp_set_status(req, "503 Service Unavailable");
+            return httpd_resp_send(req, "status queue full", HTTPD_RESP_USE_STRLEN);
+        }
+        request_pending = true;
+    }
+    if (pdTRUE !=
+            xQueueReceive(app->http_status_out_queue, &status, TELEMETRY_TASK_INTERVAL_TICKS)) {
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        return httpd_resp_send(req, "status timeout", HTTPD_RESP_USE_STRLEN);
+    }
+    request_pending = false;
     char text_buf[4096];
     int len = AppStatus_to_json(status, text_buf);
     assert(len < sizeof(text_buf));
@@ -782,16 +848,20 @@ void app_main(void) {
     ps3_init();
     sdcard_init();
     // init app
-    static App app = {0};
+    static App app = {.status_mux = portMUX_INITIALIZER_UNLOCKED};
     app.status.slab.config = SLAB_CONFIG;
     app.imu = imu_create();
     motors_init(&app);
+    app.status_in_queue = xQueueCreate(2, sizeof(AppStatus*));
+    app.status_out_queue = xQueueCreate(2, sizeof(AppStatus*));
+    app.http_status_in_queue = xQueueCreate(1, sizeof(AppStatus*));
+    app.http_status_out_queue = xQueueCreate(1, sizeof(AppStatus*));
+    assert(app.status_in_queue && app.status_out_queue && app.http_status_in_queue &&
+            app.http_status_out_queue);
     httpd_init(&app);
     ps3SetEventObjectCallback(&app, ps3_gamepad_callback);
     esp_log_level_set("PS3_L2CAP", ESP_LOG_WARN);
     app.dir_idx = dir_create("slab");
-    app.status_in_queue = xQueueCreate(2, sizeof(AppStatus*));
-    app.status_out_queue = xQueueCreate(2, sizeof(AppStatus*));
     // init tasks
     RTOS_ERROR_CHECK(xTaskCreatePinnedToCore(
             telemetry_loop, "telemetry_loop", 3 * 2048, &app, 1, &app.telemetry_task, 0));

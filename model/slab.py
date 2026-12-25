@@ -74,7 +74,12 @@ V = V_b + V_f + V_bw + V_fw
 L = T - V
 partial_L_by_qd = jacobian(L, z_c)
 partial_L_by_qdd = jacobian(L, zd_c)
-by_dt = jtimes(partial_L_by_qdd, z_c, zd_c) + jtimes(partial_L_by_qdd, zd_c, zdd_c)
+by_dt = (
+    jtimes(partial_L_by_qdd, z_b, u_b)
+    + jtimes(partial_L_by_qdd, z_f, u_f)
+    + jtimes(partial_L_by_qdd, z_c, zd_c)
+    + jtimes(partial_L_by_qdd, zd_c, zdd_c)
+)
 euler_lagrange = partial_L_by_qd.T - by_dt.T
 
 # solve DAE
